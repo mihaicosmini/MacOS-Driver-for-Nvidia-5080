@@ -1,3 +1,22 @@
+> **This is an unofficial fork of [nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver), based on release 3.4.1.**
+> It is not affiliated with or endorsed by NullMoth Systems. Please do not send them bug reports about builds made from here.
+>
+> Changes on the `v3.4.1-fixes` branch, all in the Metal plugin (`plugin/`):
+>
+> - **WindowServer memory growth.** The image, view and memory history tables kept every dead record for the life of the process.
+>   They now keep all live records and the newest 32,768 dead ones. On an RTX 5080 (macOS 26.7.4), WindowServer had reached 13 GB after
+>   about 14 hours; with the change it stayed at about 1.2 GB over the first half hour. Test: `tools/test_slots.c`.
+> - **ASTC decoder of the iOS Simulator.** The translator refused the Simulator's `astc` kernel, which reads a 16-byte union through
+>   bytes, and Simulator processes then crashed with `SIGFPE`. The plugin rewrites such a module and tries again
+>   (`plugin/nvmtl_byte_union.h`). On the GPU the output matches ImageIO within 1/255 for 4x4 and 8x8 blocks.
+>   **Not yet tried inside the Simulator itself.** Test: `tools/test_byte_union.c`.
+>
+> Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
+> code hash is in the trust list. Use at your own risk and keep a way to boot without it.
+>
+> The changes were written with an AI tool (Claude Code). Licences are unchanged: see [License](#license); `plugin/` is PolyForm
+> Noncommercial 1.0.0, © NullMoth Systems, and `translator/` is LGPL-3.0-or-later.
+
 # NullMoth NVIDIA Driver for macOS
 
 A Metal driver for NVIDIA GeForce cards on macOS 15 Sequoia (Intel Macs and OpenCore PCs). It is open source; the
