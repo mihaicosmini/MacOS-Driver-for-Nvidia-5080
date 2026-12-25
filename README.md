@@ -1,7 +1,7 @@
-> **This is an unofficial fork of [nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver), based on release 3.4.1.**
+> **This is an unofficial modified copy of [nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver), based on release 3.4.1 (commit f2ca179).**
 > It is not affiliated with or endorsed by NullMoth Systems. Please do not send them bug reports about builds made from here.
 >
-> Changes on the `v3.4.1-fixes` branch, all in the Metal plugin (`plugin/`):
+> Changes made here, all in the Metal plugin (`plugin/`):
 >
 > - **WindowServer memory growth.** The image, view and memory history tables kept every dead record for the life of the process.
 >   They now keep all live records and the newest 32,768 dead ones. On an RTX 5080 (macOS 26.7.4), WindowServer had reached 13 GB after
