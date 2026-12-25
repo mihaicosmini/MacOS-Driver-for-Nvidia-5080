@@ -26,6 +26,7 @@ Changes of this repository come first; the sections from 3.4.1 down are NullMoth
 - **Apps with a libLLVM of their own.** `DYLD_LIBRARY_PATH` puts such a library in place of Apple's, and the first OpenGL draw hung or crashed. The Android Emulator stopped this way with Hardware graphics. The shaders are now lowered in `nvmtl-air-dis`, so that program has to be rebuilt too (`build/build_air_dis.sh`). Test: `tools/check_foreign_llvm.sh`. (#17)
 - **Generated mip levels.** `generateMipmaps` filled the levels of the first slice only: the other slices of an array, five faces of a cube and most of a 3D texture kept what they held. A view now makes the levels and slices it shows. (#19)
 - **Copies into a depth texture with mip levels** lost the GPU: after a copy to level 0 the plugin made the other levels itself, with a colour blit. Test for both: `tools/check_mip_levels.m`, on the card. (#19)
+- **Texels read from a cube.** `read` of a `texturecube` or `depthcube` always gave 0 and left out the level, and one of a cube array refused the shader (`plugin/nvmtl_cube_reads.h`). Cubes of integers still do that. Tests: `tools/test_cube_reads.c`, and `tools/check_cube_reads.m` on the card. (#20)
 
 ## 3.4.1
 
