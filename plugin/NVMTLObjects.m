@@ -1904,8 +1904,16 @@ static BOOL nvmtl_region_fits(MTLRegion r, NSUInteger level, NSUInteger slice) {
         && r.size.width <= UINT32_MAX && r.size.height <= UINT32_MAX && r.size.depth <= UINT32_MAX
         && level <= UINT32_MAX && slice <= UINT32_MAX;
 }
-// ---- GPU-encoded indirect command buffers (NVMTL_GPU_ICB=1)
+// ---- GPU-encoded indirect command buffers. A kernel that encodes commands is translated to stores at the command buffer's
+// resource id, so that id is the address of real memory in every case: with a made-up id those stores faulted and the
+// process lost the GPU. Running the recorded commands stays behind NVMTL_GPU_ICB=1: a shader's buffers are descriptors, so a
+// recorded command still runs with the encoder's buffers instead of its own and would write to the wrong memory.
 int nvmtl_gpu_icb_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("NVMTL_GPU_ICB"); on = e && e[0] == '1'; } return on; }
+static BOOL nvmtl_gpu_icb_run(NVMTLBuffer *records) {
+    if (!records) return NO;
+    if (!nvmtl_gpu_icb_on()) { static int said; if (!said++) nvlog("executeCommandsInBuffer: a kernel may have encoded commands into this buffer; those do NOT run (NVMTL_GPU_ICB=1 tries them) (said once)"); return NO; }
+    return YES;
+}
 static NSHashTable *g_icb_cand[2]; static os_unfair_lock g_icb_cand_lock = OS_UNFAIR_LOCK_INIT;
 void nvmtl_icb_register_pipeline(id ps, BOOL compute) {
     os_unfair_lock_lock(&g_icb_cand_lock);
@@ -2929,8 +2937,7 @@ NSDictionary *nvmtl_index_argument_fields(NSArray *fields) {
 - (void)setComputePipelineStates:(const id<MTLComputePipelineState> __unsafe_unretained [])p withRange:(NSRange)r {
     for (NSUInteger k = 0; k < r.length; k++) [self setComputePipelineState:p ? p[k] : nil atIndex:r.location + k]; }
 - (void)setIndirectCommandBuffer:(id<MTLIndirectCommandBuffer>)icb atIndex:(NSUInteger)index {
-    { static int said; if (icb && !said++) nvlog("argument encoder: setIndirectCommandBuffer: writes the ICB's gpuResourceID; GPU-side ICB "
-                                             "execution and encoding stay UNSUPPORTED (this ICB is a CPU replay list) (said once)"); }
+    { static int said; if (icb && !said++) nvlog("argument encoder: setIndirectCommandBuffer: writes the address of the ICB's record array; the commands a kernel encodes there run only with NVMTL_GPU_ICB=1 (said once)"); }
     [self nvmtlPutHandle:icb ? icb.gpuResourceID._impl : 0 atIndex:index what:"IndirectCommandBuffer"];
 }
 - (void)setIndirectCommandBuffers:(const id<MTLIndirectCommandBuffer> __unsafe_unretained [])b withRange:(NSRange)r {
@@ -4898,7 +4905,7 @@ static NVMTLBuffer *nvmtl_bytes_ring(NVMTLCommandBuffer *cb, NSUInteger len, siz
 - (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)icb withRange:(NSRange)r {
     NVMTLIndirectCommandBuffer *b = (NVMTLIndirectCommandBuffer *)icb;
     if (!b) { nvlog("executeCommandsInBuffer: nil"); return; }
-    if (b->_recBuf && r.length <= UINT32_MAX && r.location <= UINT32_MAX) [self nvmtlGpuIcb:b loc:(uint32_t)r.location len:(uint32_t)r.length range:nil offset:0];
+    if (nvmtl_gpu_icb_run(b->_recBuf) && r.length <= UINT32_MAX && r.location <= UINT32_MAX) [self nvmtlGpuIcb:b loc:(uint32_t)r.location len:(uint32_t)r.length range:nil offset:0];
     [self nvmtlHzForceFull];
     NSUInteger n = 0;
     for (NSUInteger i = r.location; i < r.location + r.length && i < b->_cmds.count; i++) {
@@ -4987,7 +4994,7 @@ static NVMTLBuffer *nvmtl_icb_scratch(uint32_t slots) {
         n++;
     }
     nvlog("executeCommandsInBuffer:indirectBuffer: %lu armed slot(s) of %u recorded as range-masked indirect draws", (unsigned long)n, slots);
-    if (b->_recBuf) [self nvmtlGpuIcb:b loc:0 len:0 range:rb offset:ioff];
+    if (nvmtl_gpu_icb_run(b->_recBuf)) [self nvmtlGpuIcb:b loc:0 len:0 range:rb offset:ioff];
 }
 - (void)setDepthClipMode:(MTLDepthClipMode)mode {
     if (nvmtl_vk_cmd_set_depth_clip(&_cb->_c, mode == MTLDepthClipModeClip))
@@ -6106,7 +6113,19 @@ static NSUInteger nvmtl_compute_maxt(void) { static NSUInteger v; if (!v) v = nv
 - (NSString *)label { return _label; }
 - (void)setLabel:(NSString *)l { _label = [l copy]; }
 - (NSUInteger)size { return _cmds.count; }
-- (MTLResourceID)gpuResourceID { MTLResourceID r; r._impl = _recBuf ? ((id<MTLBuffer>)_recBuf).gpuAddress : nvmtl_resid_pipe(self, &_resid); return r; }
+- (NVMTLBuffer *)nvmtlRecords {
+    @synchronized (self) {
+        const uint32_t n = nvmtl_icb_slots(_cmds.count);
+        if (!_recBuf && n) {
+            NVMTLBuffer *b = (NVMTLBuffer *)[_dev newBufferWithLength:(NSUInteger)n * NVMTL_ICB_REC_BYTES options:MTLResourceStorageModeShared];
+            if (b) memset(((id<MTLBuffer>)b).contents, 0, (size_t)n * NVMTL_ICB_REC_BYTES);
+            else nvlog("indirect command buffer: the GPU record array of %u slots FAILED - CPU-encoded commands only", n);
+            _recBuf = b;
+        }
+        return _recBuf;
+    }
+}
+- (MTLResourceID)gpuResourceID { MTLResourceID r; NVMTLBuffer *b = [self nvmtlRecords]; r._impl = b ? ((id<MTLBuffer>)b).gpuAddress : nvmtl_resid_pipe(self, &_resid); return r; }
 - (MTLStorageMode)storageMode { return (MTLStorageMode)((_opts >> MTLResourceStorageModeShift) & 0xF); }
 - (MTLCPUCacheMode)cpuCacheMode { return (MTLCPUCacheMode)(_opts & 0xF); }
 - (MTLHazardTrackingMode)hazardTrackingMode { return nvmtl_res_hazard(nil, _opts); }
@@ -6126,8 +6145,11 @@ static NSUInteger nvmtl_compute_maxt(void) { static NSUInteger v; if (!v) v = nv
     if (i >= _cmds.count) { nvlog("indirectRenderCommandAtIndex:%lu — this buffer holds %lu", (unsigned long)i, (unsigned long)_cmds.count); return nil; }
     return _cmds[i];
 }
+- (void)nvmtlResetCommands:(NSRange)r { for (NSUInteger i = r.location; i < r.location + r.length && i < _cmds.count; i++) [_cmds[i] reset]; }
 - (void)resetWithRange:(NSRange)r {
-    for (NSUInteger i = r.location; i < r.location + r.length && i < _cmds.count; i++) [_cmds[i] reset];
+    [self nvmtlResetCommands:r];
+    if (_recBuf && r.location < _cmds.count)
+        memset((uint8_t *)((id<MTLBuffer>)_recBuf).contents + r.location * NVMTL_ICB_REC_BYTES, 0, MIN(r.length, _cmds.count - r.location) * NVMTL_ICB_REC_BYTES);
 }
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)s { return nvmtl_purge(&_purge, s); }
 @end
@@ -7053,7 +7075,7 @@ static void nvmtl_tg_reshape(NVMTLComputePipelineState *ps, const uint32_t l[3],
         [self dispatchThreadgroups:c->_grid threadsPerThreadgroup:c->_tg];
         n++;
     }
-    if (b->_recBuf && r.length <= UINT32_MAX && r.location <= UINT32_MAX) [self nvmtlGpuIcb:b loc:(uint32_t)r.location len:(uint32_t)r.length range:nil offset:0];
+    if (nvmtl_gpu_icb_run(b->_recBuf) && r.length <= UINT32_MAX && r.location <= UINT32_MAX) [self nvmtlGpuIcb:b loc:(uint32_t)r.location len:(uint32_t)r.length range:nil offset:0];
     nvlog("compute executeCommandsInBuffer: replayed %lu of %lu slot(s)", (unsigned long)n, (unsigned long)r.length);
 }
 - (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)icb indirectBuffer:(id<MTLBuffer>)ib indirectBufferOffset:(NSUInteger)ioff {
@@ -7079,7 +7101,7 @@ static void nvmtl_tg_reshape(NVMTLComputePipelineState *ps, const uint32_t l[3],
         n++;
     }
     nvlog("compute executeCommandsInBuffer:indirectBuffer: %lu armed slot(s) of %u recorded as range-masked indirect dispatches", (unsigned long)n, slots);
-    if (b->_recBuf) [self nvmtlGpuIcb:b loc:0 len:0 range:rb offset:ioff];
+    if (nvmtl_gpu_icb_run(b->_recBuf)) [self nvmtlGpuIcb:b loc:0 len:0 range:rb offset:ioff];
 }
 - (void)setSamplerState:(id<MTLSamplerState>)ss atIndex:(NSUInteger)i {
     NVMTLSamplerState *ns = (NVMTLSamplerState *)ss;
@@ -7347,7 +7369,13 @@ static BOOL nvmtl_rb_root(NVMTLTexture *t) { return t && (t->_parent ?: t)->_rbS
 - (void)optimizeContentsForCPUAccess:(id<MTLTexture>)t {}
 - (void)optimizeContentsForCPUAccess:(id<MTLTexture>)t slice:(NSUInteger)s level:(NSUInteger)l {}
 - (void)resetCommandsInBuffer:(id<MTLIndirectCommandBuffer>)icb withRange:(NSRange)r {
-    if ([(id)icb isKindOfClass:[NVMTLIndirectCommandBuffer class]]) [(NVMTLIndirectCommandBuffer *)icb resetWithRange:r];
+    if ([(id)icb isKindOfClass:[NVMTLIndirectCommandBuffer class]]) {
+        NVMTLIndirectCommandBuffer *b = (NVMTLIndirectCommandBuffer *)icb;
+        [b nvmtlResetCommands:r];
+        // What a kernel recorded is cleared in the order of the GPU's work: the frame before may still be reading it
+        if (b->_recBuf && r.location < b->_cmds.count)
+            [self fillBuffer:(id<MTLBuffer>)b->_recBuf range:NSMakeRange(r.location * NVMTL_ICB_REC_BYTES, MIN(r.length, b->_cmds.count - r.location) * NVMTL_ICB_REC_BYTES) value:0];
+    }
     else nvlog("blit resetCommandsInBuffer: a %s is not our indirect command buffer — ignored", object_getClassName(icb));
 }
 - (void)copyIndirectCommandBuffer:(id<MTLIndirectCommandBuffer>)src sourceRange:(NSRange)r destination:(id<MTLIndirectCommandBuffer>)dst destinationIndex:(NSUInteger)di {
@@ -7358,6 +7386,11 @@ static BOOL nvmtl_rb_root(NVMTLTexture *t) { return t && (t->_parent ?: t)->_rbS
         nvlog("blit copyIndirectCommandBuffer: range [%lu,+%lu) -> %lu is outside the buffers (%lu / %lu slots) — ignored", (unsigned long)r.location,
               (unsigned long)r.length, (unsigned long)di, (unsigned long)s->_cmds.count, (unsigned long)d->_cmds.count); return; }
     for (NSUInteger k = 0; k < r.length; k++) [d->_cmds[di + k] nvmtlCopyFrom:s->_cmds[r.location + k]];
+    if (!r.length || (!s->_recBuf && !d->_recBuf)) return;
+    // The commands a kernel recorded travel with them; a source that has none leaves the destination without any
+    NVMTLBuffer *to = [d nvmtlRecords]; if (!to) return;
+    if (s->_recBuf) [self copyFromBuffer:(id<MTLBuffer>)s->_recBuf sourceOffset:r.location * NVMTL_ICB_REC_BYTES toBuffer:(id<MTLBuffer>)to destinationOffset:di * NVMTL_ICB_REC_BYTES size:r.length * NVMTL_ICB_REC_BYTES];
+    else [self fillBuffer:(id<MTLBuffer>)to range:NSMakeRange(di * NVMTL_ICB_REC_BYTES, r.length * NVMTL_ICB_REC_BYTES) value:0];
 }
 - (void)optimizeIndirectCommandBuffer:(id<MTLIndirectCommandBuffer>)icb withRange:(NSRange)r {}
 - (void)copyFromTexture:(id<MTLTexture>)src toTexture:(id<MTLTexture>)dst {

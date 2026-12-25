@@ -201,7 +201,11 @@ extern id gNVMTLMainDevice;
   @public NSMutableArray<NVMTLIndirectCommand *> *_cmds; id<MTLDevice> _dev; NSString *_label;
 } @end
 @class NVMTLBuffer;
-@interface NVMTLIndirectCommandBuffer () { @public NVMTLBuffer *_recBuf; } @end   // GPU-encoded commands (NVMTL_GPU_ICB=1): the record array a kernel writes
+// GPU-encoded commands: the record array a kernel writes, made when the application first asks for the resource id
+@interface NVMTLIndirectCommandBuffer () { @public NVMTLBuffer *_recBuf; }
+- (NVMTLBuffer *)nvmtlRecords;
+- (void)nvmtlResetCommands:(NSRange)r;
+@end
 // the pipelines made with supportIndirectCommandBuffers: the candidates a GPU-written command can name
 void nvmtl_icb_register_pipeline(id ps, BOOL compute);
 NSArray *nvmtl_icb_pipelines(BOOL compute);
