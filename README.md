@@ -12,6 +12,8 @@
 >   bytes, and Simulator processes then crashed with `SIGFPE`. The plugin rewrites such a module and tries again
 >   (`plugin/nvmtl_byte_union.h`). On the GPU the output matches ImageIO within 1/255 for 4x4 and 8x8 blocks.
 >   **Not yet tried inside the Simulator itself.** Test: `tools/test_byte_union.c`.
+> - **Kernels that encode commands on the GPU.** They wrote to a made-up address and the process lost the GPU. The commands now
+>   go to real memory; they still do not run. Test: `tools/check_gpu_commands.m`, on the card.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
 > code hash is in the trust list. Use at your own risk and keep a way to boot without it.
