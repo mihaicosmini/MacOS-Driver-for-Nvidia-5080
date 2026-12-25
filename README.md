@@ -1,58 +1,69 @@
 # MacOS Driver for Nvidia 5080
 
-> **This is an unofficial modified copy of [nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver), based on release 3.4.1 (commit f2ca179).**
-> It is not affiliated with or endorsed by NullMoth Systems. Please do not send them bug reports about builds made from here.
->
-> Changes made here, all in the Metal plugin (`plugin/`):
->
-> - **WindowServer memory growth.** The image, view and memory history tables kept every dead record for the life of the process.
->   They now keep all live records and the newest 32,768 dead ones. On an RTX 5080 (macOS 26.7.4), WindowServer had reached 13 GB after
->   about 14 hours; with the change it stayed at about 1.2 GB over the first half hour. Test: `tools/test_slots.c`.
-> - **ASTC decoder of the iOS Simulator.** The translator refused the Simulator's `astc` kernel, which reads a 16-byte union through
->   bytes, and Simulator processes then crashed with `SIGFPE`. The plugin rewrites such a module and tries again
->   (`plugin/nvmtl_byte_union.h`). On the GPU the output matches ImageIO within 1/255 for 4x4 and 8x8 blocks.
->   **Not yet tried inside the Simulator itself.** Test: `tools/test_byte_union.c`.
-> - **Kernels that encode commands on the GPU.** They wrote to a made-up address and the process lost the GPU. The commands now
->   go to real memory; they still do not run. Test: `tools/check_gpu_commands.m`, on the card.
-> - **CPU use of Chromium and Electron apps.** Their GPU helper polled for as long as the card worked on a frame; it now sleeps on
->   the completion event, as WindowServer does (`plugin/nvmtl_browser_wait.h`). Test: `tools/test_browser_wait.c`.
-> - **Apps with a libLLVM of their own.** `DYLD_LIBRARY_PATH` puts such a library in place of Apple's, and the first OpenGL draw
->   hung or crashed. The Android Emulator stopped this way with Hardware graphics. The shaders are now lowered in
->   `nvmtl-air-dis`, so that program has to be rebuilt too (`build/build_air_dis.sh`). Test: `tools/check_foreign_llvm.sh`.
-> - **Reads through a pointer the shader did not choose.** For `p = c ? a : b + k` the generated code read both addresses, so an
->   out-of-range `k` that the shader had guarded against faulted the GPU channel. The unchosen index is now 0
->   (`plugin/nvmtl_select_guard.h`). Tests: `tools/test_select_guard.c`, and `tools/repro_select_unchosen.m` on the card.
-> - **Integer functions that refused the whole shader.** `clz(uint3)`, `rotate(uint2, ...)`, `mulhi` and `madsat` outside a 32-bit
->   scalar, `median3` of integers, `reverse_bits(ulong)` and others had no translation. They are now added to the module
->   (`plugin/nvmtl_air_builtins.h`). Tests: `tools/test_air_builtins.c`, and `tools/check_int_builtins.py` on the card.
-> - **Float functions with wrong results.** With fast math `tanh` gave NaN for large arguments, `atan2(0, 0)` gave 2.356, `fmod(245, 245)`
->   gave 245, and `asinh` and `acosh` overflowed. `nextafter`, `sinpi` of a vector and `ldexp` of a half refused the whole shader
->   (`plugin/nvmtl_air_math.h`). Tests: `tools/test_air_math.c`, and `tools/check_math_functions.py` on the card.
-> - **SIMD-group and quad-group functions, and `atomic_float`.** `simd_product`, the prefix products, rotations up and any atomic load,
->   store or exchange of a float refused the whole shader. In a kernel, `quad_sum`, `quad_min` and `quad_max` counted threads that
->   were not active (`plugin/nvmtl_air_groups.h`). Tests: `tools/test_air_groups.c`, and `tools/check_group_functions.m` on the card.
-> - **Atomics on textures.** Every add, min, max, exchange and the like on a 2D, 2D array or 3D texture refused the whole shader
->   (`plugin/nvmtl_texture_atomics.h`). Tests: `tools/test_texture_atomics.c`, and `tools/check_texture_atomics.m` on the card.
-> - **Queries that refused the whole shader:** `get_array_size` of a depth array, `simd_active_threads_mask`, and `all` and `any` of a
->   SIMD-group vote (`plugin/nvmtl_air_queries.h`). Tests: `tools/test_air_queries.c`, and `tools/check_queries.m` on the card.
-> - **Sampler arrays.** An `array<sampler, N>` argument with an index known only on the card refused the whole shader
->   (`plugin/nvmtl_sampler_arrays.h`). Tests: `tools/test_sampler_arrays.c`, and `tools/check_sampler_arrays.m` on the card.
-> - **Pointer arithmetic on buffers.** The distance between two pointers was always 0, an address a shader wrote to memory was 0,
->   and `p < end` refused the shader (`plugin/nvmtl_air_addresses.h`). Tests: `tools/test_air_addresses.c`, and
->   `tools/check_buffer_addresses.m` on the card.
-> - **Arrays of textures in argument buffers.** Every element but the first read as 0, for a constant and for a run-time index,
->   and an argument encoder wrote only the first one. A shader that only asked for a size, or only read depth, got 0
->   (`plugin/nvmtl_argument_arrays.h`). Tests: `tools/test_argument_arrays.c`,
->   and `tools/check_argument_arrays.m` on the card.
-> - **Textures chosen when the shader runs.** A choice by a branch and a condition together refused the shader, and one of four
->   by conditions alone read 0. The background shader of the iOS Simulator wallpaper is one (`plugin/nvmtl_texture_choice.h`).
->   Tests: `tools/test_texture_choice.c`, and `tools/check_texture_choice.m` on the card.
->
-> Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
-> code hash is in the trust list. Use at your own risk and keep a way to boot without it.
->
-> The changes were written with an AI tool (Claude Code). Licences are unchanged: see [License](#license); `plugin/` is PolyForm
-> Noncommercial 1.0.0, © NullMoth Systems, and `translator/` is LGPL-3.0-or-later.
+A copy of the [NullMoth NVIDIA driver for macOS](https://github.com/nullmoth/nvidia-macos-driver), release 3.4.1, with fixes made and
+tested on one machine that uses it every day: RTX 5080, Core i9-14900KF, macOS 26.7.4 with OpenCore.
+
+> **Unofficial.** Not affiliated with or endorsed by NullMoth Systems. Please do not send them reports about builds made from here:
+> [open an issue in this repository](https://github.com/mihaicosmini/MacOS-Driver-for-Nvidia-5080/issues) instead.
+
+## What is different from 3.4.1
+
+All changes are in the Metal plugin (`plugin/`). Kernel extensions, translator and Vulkan back end are those of 3.4.1.
+
+| Area | What was wrong | Fixed in |
+|---|---|---|
+| Memory | WindowServer kept growing, to 13 GB after 14 hours | first import |
+| CPU use | GPU helpers of Chromium and Electron apps polled while the card worked | [#11](../../pull/11) |
+| iOS Simulator | the ASTC decoder was refused and processes crashed | first import |
+| iOS Simulator | the wallpaper's background shader was refused | [#16](../../pull/16) |
+| Android Emulator | hung at the first draw with Hardware graphics | [#17](../../pull/17) |
+| Lost GPU | reads through a pointer the shader did not choose; kernels that encode commands | [#1](../../pull/1), [#14](../../pull/14) |
+| Wrong results | `tanh`, `atan2`, `fmod`, `asinh`, `acosh`, quad-group functions, pointer distances, texture arrays in argument buffers | [#7](../../pull/7), [#8](../../pull/8), [#13](../../pull/13), [#15](../../pull/15) |
+| Refused shaders | integer and SIMD-group functions, `atomic_float`, atomics on textures, sampler arrays, array queries | [#6](../../pull/6), [#8](../../pull/8), [#9](../../pull/9), [#10](../../pull/10), [#12](../../pull/12) |
+| Rendering | empty mip levels after a tiled copy, barriers on a pass's own targets | [#2](../../pull/2), [#5](../../pull/5) |
+| Load times | shader cache in sandboxed apps, shared translation of the same variant | [#3](../../pull/3), [#4](../../pull/4) |
+
+Details, tests and limits of each one are in the [changelog](CHANGELOG.md).
+
+### Known limits
+
+- Commands a kernel encodes on the GPU (indirect command buffers) do not run.
+- Not translated yet: `texturecube_array.read`, 64-bit `atomic_max` through a cast pointer, an opaque white border with pixel
+  coordinates, MetalFX `warpImage`, some RealityKit and Object Capture kernels.
+- The Android Emulator fix is tested with a program that reproduces the hang, not with the emulator.
+- Tested on one card only.
+
+## Build and test this copy
+
+Needs Xcode 16. Only source is published here, no installer.
+
+The plugin also needs the [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers):
+
+```bash
+cd plugin && clang -arch x86_64 -mmacosx-version-min=15.0 -bundle -fobjc-arc -O1 -DNVMTL_RELEASE=1 \
+  -I/path/to/Vulkan-Headers/include -o NVMTLDriver NVMTLDevice.m nvmtl_dlss.c dlss/elfhost.c dlss/lnxlibc.c \
+  -framework Foundation -framework Metal -framework IOSurface -framework IOKit -framework CoreFoundation \
+  -framework MetalFX -liconv
+```
+
+```bash
+build/build_air_dis.sh out
+```
+
+Put both files into `Contents/MacOS` of a copy of `NVMTLDriver.bundle` from release 3.4.1 and sign the copy (`codesign -f -s -`).
+The plugin and `nvmtl-air-dis` belong together. On a system with NMTrust, a plugin you build yourself loads only after its code
+hash is in the trust list. Use at your own risk and keep a way to boot without it.
+
+Host tests need no card: `python3 tools/run_all_tests.py`. The checks that run on the card are `tools/check_*.m`,
+`tools/check_*_functions.py`, `tools/check_int_builtins.py` and `tools/check_foreign_llvm.sh`; the head of each file says how to
+start it. `NM_TEST_PLUGIN=<path>` tests a build without installing it.
+
+The changes were written with an AI tool (Claude Code). Licences are unchanged: see [License](#license); `plugin/` is PolyForm
+Noncommercial 1.0.0, © NullMoth Systems, and `translator/` is LGPL-3.0-or-later.
+
+---
+
+Everything below is the README of release 3.4.1. Its downloads, the 1401 app and Send logs belong to NullMoth's own driver.
 
 # NullMoth NVIDIA Driver for macOS
 
