@@ -137,65 +137,6 @@ static char *nvmtl_byte_union_rewrite(const char *ll) {
     *o = 0;
     return out;
 }
-// `select i1 %c, ptr %x, ptr %g` with `%g = getelementptr T, ptr %b, i64 %i`: the translator turns a select of pointers
-// into a load through each and a select of the values, so the address the module did not choose is read as well. The same
-// decoder forms partitionTables[-1024 * blocksize] for a block with one partition and never reads it; read on the GPU it
-// faults the channel. Moved next to the select, with the index 0 while %g is not chosen, both loads stay in the buffers.
-// Only for a %g that is used by that select alone.
-static const char *nvmtl_bu_local(const char *p) {   // past `%name`, or NULL
-    if (*p != '%') return NULL;
-    const char *q = p + 1; while (nvmtl_bu_name_char((unsigned char)*q)) q++;
-    return q == p + 1 ? NULL : q;
-}
-static const char *nvmtl_bu_pointer(const char *p) { // past `ptr ` or `ptr addrspace(N) `, or NULL
-    unsigned long v;
-    if (!nvmtl_bu_skip(&p, "ptr ")) return NULL;
-    if (nvmtl_bu_skip(&p, "addrspace(") && (!nvmtl_bu_uint(&p, &v) || !nvmtl_bu_skip(&p, ") "))) return NULL;
-    return p;
-}
-// Rewrites the first such select at or after *from. NULL when there is none; else a new module and *from at the select.
-static char *nvmtl_guard_one_select(const char *ll, size_t *from) {
-    const char *fn = ll;
-    for (const char *l = ll; *l; ) {
-        const char *e = nvmtl_bu_eol(l), *next = *e ? e + 1 : e;
-        if (!strncmp(l, "define ", 7)) fn = l;
-        const char *s = (size_t)(l - ll) >= *from && l[0] == ' ' && l[1] == ' ' ? nvmtl_bu_local(l + 2) : NULL;
-        const char *c = s, *ce, *a[2], *ae[2];
-        if (!s || !nvmtl_bu_skip(&c, " = select i1 ") || !(ce = nvmtl_bu_local(c)) || strncmp(ce, ", ", 2) ||
-            !(a[0] = nvmtl_bu_pointer(ce + 2)) || !(ae[0] = nvmtl_bu_local(a[0])) || strncmp(ae[0], ", ", 2) ||
-            !(a[1] = nvmtl_bu_pointer(ae[0] + 2)) || !(ae[1] = nvmtl_bu_local(a[1]))) { l = next; continue; }
-        const char *end = strstr(l, "\n}"); if (!end) end = l + strlen(l);
-        for (int k = 0; k < 2; k++) {
-            const nvmtl_bu_type g = { a[k], (size_t)(ae[k] - a[k]), 0, 0, 0 };
-            const char *def = nvmtl_bu_find(&g, fn, end), *u1 = def ? nvmtl_bu_find(&g, def + g.len, end) : NULL;
-            if (!def || u1 != a[k] || nvmtl_bu_find(&g, u1 + g.len, end) || def - fn < 3 || memcmp(def - 3, "\n  ", 3)) continue;
-            const char *p = def + g.len, *de = nvmtl_bu_eol(def), *b, *i, *ie;
-            if (!nvmtl_bu_skip(&p, " = getelementptr ")) continue;
-            const char *ptr = strstr(p, ", ptr ");
-            if (!ptr || ptr >= de || !(b = nvmtl_bu_pointer(ptr + 2)) || !(b = nvmtl_bu_local(b)) ||
-                strncmp(b, ", i64 ", 6) || !(ie = nvmtl_bu_local(i = b + 6)) || ie != de ||
-                !strncmp(i, "%nvmtl.sel.", 11)) continue;   // guarded already
-            const size_t cap = strlen(ll) + (size_t)(de - def) + 4 * g.len + 128;
-            char *out = malloc(cap); if (!out) return NULL;
-#define NVMTL_BU_S(x, y) (int)((y) - (x)), (x)
-            const int head = snprintf(out, cap, "%.*s%.*s  %%nvmtl.sel.%.*s = select i1 %.*s, i64 %.*s, i64 %.*s\n  %.*s%%nvmtl.sel.%.*s\n",
-                NVMTL_BU_S(ll, def - 2), NVMTL_BU_S(de + 1, l), (int)g.len - 1, g.name + 1, NVMTL_BU_S(c, ce),
-                k ? 1 : (int)(ie - i), k ? "0" : i, k ? (int)(ie - i) : 1, k ? i : "0",
-                NVMTL_BU_S(def, i), (int)g.len - 1, g.name + 1);
-#undef NVMTL_BU_S
-            memcpy(out + head, l, strlen(l) + 1);
-            *from = (size_t)head;   // this select again: its other pointer may need the same
-            return out;
-        }
-        l = next;
-    }
-    return NULL;
-}
-static char *nvmtl_guard_selected_index(char *ll) {   // takes and returns ownership
-    size_t from = 0; char *n;
-    while (ll && (n = nvmtl_guard_one_select(ll, &from))) { free(ll); ll = n; }
-    return ll;
-}
 // The refusal the retry answers.
 static int nvmtl_byte_union_refusal(const char *err) {
     return err && strstr(err, "violates its access-chain contract") && strstr(err, "a struct member index must be an OpConstant");
