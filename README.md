@@ -14,6 +14,37 @@
 >   **Not yet tried inside the Simulator itself.** Test: `tools/test_byte_union.c`.
 > - **CPU use of Chromium and Electron apps.** Their GPU helper polled for as long as the card worked on a frame; it now sleeps on
 >   the completion event, as WindowServer does (`plugin/nvmtl_browser_wait.h`). Test: `tools/test_browser_wait.c`.
+> - **Apps with a libLLVM of their own.** `DYLD_LIBRARY_PATH` puts such a library in place of Apple's, and the first OpenGL draw
+>   hung or crashed. The Android Emulator stopped this way with Hardware graphics. The shaders are now lowered in
+>   `nvmtl-air-dis`, so that program has to be rebuilt too (`build/build_air_dis.sh`). Test: `tools/check_foreign_llvm.sh`.
+> - **Reads through a pointer the shader did not choose.** For `p = c ? a : b + k` the generated code read both addresses, so an
+>   out-of-range `k` that the shader had guarded against faulted the GPU channel. The unchosen index is now 0
+>   (`plugin/nvmtl_select_guard.h`). Tests: `tools/test_select_guard.c`, and `tools/repro_select_unchosen.m` on the card.
+> - **Integer functions that refused the whole shader.** `clz(uint3)`, `rotate(uint2, ...)`, `mulhi` and `madsat` outside a 32-bit
+>   scalar, `median3` of integers, `reverse_bits(ulong)` and others had no translation. They are now added to the module
+>   (`plugin/nvmtl_air_builtins.h`). Tests: `tools/test_air_builtins.c`, and `tools/check_int_builtins.py` on the card.
+> - **Float functions with wrong results.** With fast math `tanh` gave NaN for large arguments, `atan2(0, 0)` gave 2.356, `fmod(245, 245)`
+>   gave 245, and `asinh` and `acosh` overflowed. `nextafter`, `sinpi` of a vector and `ldexp` of a half refused the whole shader
+>   (`plugin/nvmtl_air_math.h`). Tests: `tools/test_air_math.c`, and `tools/check_math_functions.py` on the card.
+> - **SIMD-group and quad-group functions, and `atomic_float`.** `simd_product`, the prefix products, rotations up and any atomic load,
+>   store or exchange of a float refused the whole shader. In a kernel, `quad_sum`, `quad_min` and `quad_max` counted threads that
+>   were not active (`plugin/nvmtl_air_groups.h`). Tests: `tools/test_air_groups.c`, and `tools/check_group_functions.m` on the card.
+> - **Atomics on textures.** Every add, min, max, exchange and the like on a 2D, 2D array or 3D texture refused the whole shader
+>   (`plugin/nvmtl_texture_atomics.h`). Tests: `tools/test_texture_atomics.c`, and `tools/check_texture_atomics.m` on the card.
+> - **Queries that refused the whole shader:** `get_array_size` of a depth array, `simd_active_threads_mask`, and `all` and `any` of a
+>   SIMD-group vote (`plugin/nvmtl_air_queries.h`). Tests: `tools/test_air_queries.c`, and `tools/check_queries.m` on the card.
+> - **Sampler arrays.** An `array<sampler, N>` argument with an index known only on the card refused the whole shader
+>   (`plugin/nvmtl_sampler_arrays.h`). Tests: `tools/test_sampler_arrays.c`, and `tools/check_sampler_arrays.m` on the card.
+> - **Pointer arithmetic on buffers.** The distance between two pointers was always 0, an address a shader wrote to memory was 0,
+>   and `p < end` refused the shader (`plugin/nvmtl_air_addresses.h`). Tests: `tools/test_air_addresses.c`, and
+>   `tools/check_buffer_addresses.m` on the card.
+> - **Arrays of textures in argument buffers.** Every element but the first read as 0, for a constant and for a run-time index,
+>   and an argument encoder wrote only the first one. A shader that only asked for a size, or only read depth, got 0
+>   (`plugin/nvmtl_argument_arrays.h`). Tests: `tools/test_argument_arrays.c`,
+>   and `tools/check_argument_arrays.m` on the card.
+> - **Textures chosen when the shader runs.** A choice by a branch and a condition together refused the shader, and one of four
+>   by conditions alone read 0. The background shader of the iOS Simulator wallpaper is one (`plugin/nvmtl_texture_choice.h`).
+>   Tests: `tools/test_texture_choice.c`, and `tools/check_texture_choice.m` on the card.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
 > code hash is in the trust list. Use at your own risk and keep a way to boot without it.
