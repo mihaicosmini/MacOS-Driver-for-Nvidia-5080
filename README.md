@@ -12,6 +12,8 @@
 >   bytes, and Simulator processes then crashed with `SIGFPE`. The plugin rewrites such a module and tries again
 >   (`plugin/nvmtl_byte_union.h`). On the GPU the output matches ImageIO within 1/255 for 4x4 and 8x8 blocks.
 >   **Not yet tried inside the Simulator itself.** Test: `tools/test_byte_union.c`.
+> - **CPU use of Chromium and Electron apps.** Their GPU helper polled for as long as the card worked on a frame; it now sleeps on
+>   the completion event, as WindowServer does (`plugin/nvmtl_browser_wait.h`). Test: `tools/test_browser_wait.c`.
 > - **Apps with a libLLVM of their own.** `DYLD_LIBRARY_PATH` puts such a library in place of Apple's, and the first OpenGL draw
 >   hung or crashed. The Android Emulator stopped this way with Hardware graphics. The shaders are now lowered in
 >   `nvmtl-air-dis`, so that program has to be rebuilt too (`build/build_air_dis.sh`). Test: `tools/check_foreign_llvm.sh`.
