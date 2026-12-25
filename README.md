@@ -17,10 +17,10 @@ All changes are in the Metal plugin (`plugin/`). Kernel extensions, translator a
 | iOS Simulator | the ASTC decoder was refused and processes crashed | first import |
 | iOS Simulator | the wallpaper's background shader was refused | [#16](../../pull/16) |
 | Android Emulator | hung at the first draw with Hardware graphics | [#17](../../pull/17) |
-| Lost GPU | reads through a pointer the shader did not choose; kernels that encode commands | [#1](../../pull/1), [#14](../../pull/14) |
+| Lost GPU | reads through a pointer the shader did not choose; kernels that encode commands; copies into a depth texture with mip levels | [#1](../../pull/1), [#14](../../pull/14), [#19](../../pull/19) |
 | Wrong results | `tanh`, `atan2`, `fmod`, `asinh`, `acosh`, quad-group functions, pointer distances, texture arrays in argument buffers | [#7](../../pull/7), [#8](../../pull/8), [#13](../../pull/13), [#15](../../pull/15) |
 | Refused shaders | integer and SIMD-group functions, `atomic_float`, atomics on textures, sampler arrays, array queries | [#6](../../pull/6), [#8](../../pull/8), [#9](../../pull/9), [#10](../../pull/10), [#12](../../pull/12) |
-| Rendering | empty mip levels after a tiled copy, barriers on a pass's own targets | [#2](../../pull/2), [#5](../../pull/5) |
+| Rendering | mip levels of arrays, cubes and 3D textures, and after a tiled copy; barriers on a pass's own targets | [#2](../../pull/2), [#5](../../pull/5), [#19](../../pull/19) |
 | Load times | shader cache in sandboxed apps, shared translation of the same variant | [#3](../../pull/3), [#4](../../pull/4) |
 
 Details, tests and limits of each one are in the [changelog](CHANGELOG.md).

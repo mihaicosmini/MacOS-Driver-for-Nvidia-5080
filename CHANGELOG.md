@@ -24,6 +24,8 @@ Changes of this repository come first; the sections from 3.4.1 down are NullMoth
 - **Arrays of textures in argument buffers.** Every element but the first read as 0, for a constant and for a run-time index, and an argument encoder wrote only the first one. A shader that only asked for a size, or only read depth, got 0 (`plugin/nvmtl_argument_arrays.h`). Tests: `tools/test_argument_arrays.c`, and `tools/check_argument_arrays.m` on the card. (#15)
 - **Textures chosen when the shader runs.** A choice by a branch and a condition together refused the shader, and one of four by conditions alone read 0. The background shader of the iOS Simulator wallpaper is one (`plugin/nvmtl_texture_choice.h`). Tests: `tools/test_texture_choice.c`, and `tools/check_texture_choice.m` on the card. (#16)
 - **Apps with a libLLVM of their own.** `DYLD_LIBRARY_PATH` puts such a library in place of Apple's, and the first OpenGL draw hung or crashed. The Android Emulator stopped this way with Hardware graphics. The shaders are now lowered in `nvmtl-air-dis`, so that program has to be rebuilt too (`build/build_air_dis.sh`). Test: `tools/check_foreign_llvm.sh`. (#17)
+- **Generated mip levels.** `generateMipmaps` filled the levels of the first slice only: the other slices of an array, five faces of a cube and most of a 3D texture kept what they held. A view now makes the levels and slices it shows. (#19)
+- **Copies into a depth texture with mip levels** lost the GPU: after a copy to level 0 the plugin made the other levels itself, with a colour blit. Test for both: `tools/check_mip_levels.m`, on the card. (#19)
 
 ## 3.4.1
 
