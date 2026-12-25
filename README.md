@@ -28,6 +28,9 @@
 > - **Pointer arithmetic on buffers.** The distance between two pointers was always 0, an address a shader wrote to memory was 0,
 >   and `p < end` refused the shader (`plugin/nvmtl_air_addresses.h`). Tests: `tools/test_air_addresses.c`, and
 >   `tools/check_buffer_addresses.m` on the card.
+> - **Arrays of textures in argument buffers.** Every element but the first read as 0, for a constant and for a run-time index,
+>   and an argument encoder wrote only the first one (`plugin/nvmtl_argument_arrays.h`). Tests: `tools/test_argument_arrays.c`,
+>   and `tools/check_argument_arrays.m` on the card.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
 > code hash is in the trust list. Use at your own risk and keep a way to boot without it.
