@@ -16,12 +16,17 @@ static struct {
     nvgl_gen_fn gen;
 } gGL;
 static NSString *gGLWhy;
+static BOOL gGLApart;   // lower in nvmtl-air-dis: this process has another libLLVM
 static char gGLRetKey, gGLReflV, gGLReflF;
 
 static BOOL nvmtl_gl_ready(void) {
     static dispatch_once_t once; static BOOL ready;
     dispatch_once(&once, ^{
-        void *llvm = dlopen(NVGL_LLVM, RTLD_NOW | RTLD_LOCAL), *plug = llvm ? dlopen(NVGL_PLUGIN, RTLD_NOW | RTLD_LOCAL) : NULL;
+        void *llvm = dlopen(NVGL_LLVM, RTLD_NOW | RTLD_LOCAL);
+        // Apple's plugin would run its initializers against the other library, and hang or crash (the Android Emulator did)
+        if (llvm && !nvmtl_library_is(llvm, "LLVMContextCreate", NVGL_LLVM)) {
+            gGLApart = ready = YES; nvlog("GL: this app's DYLD_LIBRARY_PATH replaces libLLVM - lowering in nvmtl-air-dis"); return; }
+        void *plug = llvm ? dlopen(NVGL_PLUGIN, RTLD_NOW | RTLD_LOCAL) : NULL;
         if (!llvm || !plug) { const char *e = dlerror(); gGLWhy = [NSString stringWithFormat:@"GL lowering unavailable: %s", e ?: "dlopen failed"]; nvlog("GL: %s", gGLWhy.UTF8String); return; }
         gGL.ctx_create = dlsym(llvm, "LLVMContextCreate");            gGL.ctx_dispose = dlsym(llvm, "LLVMContextDispose");
         gGL.mod_dispose = dlsym(llvm, "LLVMDisposeModule");           gGL.write_bc = dlsym(llvm, "LLVMWriteBitcodeToMemoryBuffer");
@@ -38,8 +43,25 @@ static BOOL nvmtl_gl_ready(void) {
     return ready;
 }
 
+static NSData *nvmtl_gl_lower_apart(NSData *ir, NSData *pd, NSData **retData, NSString **why) {
+    char dir[PATH_MAX]; const char *tmp = NSTemporaryDirectory().fileSystemRepresentation;
+    if (snprintf(dir, sizeof dir, "%s/nvmtl-gl.XXXXXX", tmp ?: "/tmp") >= (int)sizeof dir || !mkdtemp(dir)) { *why = @"no temporary folder"; return nil; }
+    NSString *d = @(dir), *in = [d stringByAppendingPathComponent:@"ir"], *data = [d stringByAppendingPathComponent:@"data"],
+             *out = [d stringByAppendingPathComponent:@"air"], *ret = [d stringByAppendingPathComponent:@"ret"];
+    NSData *bc = nil;
+    if ([ir writeToFile:in atomically:NO] && [pd writeToFile:data atomically:NO]
+        && nvmtl_run_air_tool((char *[]){ NULL, "-G", (char *)in.fileSystemRepresentation, (char *)data.fileSystemRepresentation, (char *)out.fileSystemRepresentation, (char *)ret.fileSystemRepresentation, NULL })) {
+        bc = [NSData dataWithContentsOfFile:out]; NSData *r = [NSData dataWithContentsOfFile:ret]; if (r.length) *retData = r;
+    }
+    if (!bc.length) { bc = nil; *why = @"nvmtl-air-dis did not lower it"; }
+    for (NSString *f in @[in, data, out, ret]) unlink(f.fileSystemRepresentation);
+    rmdir(dir);
+    return bc;
+}
+
 static NSData *nvmtl_gl_lower(NSData *ir, NSData *pd, NSData **retData, NSString **why) {
     if (!nvmtl_gl_ready()) { *why = gGLWhy; return nil; }
+    if (gGLApart) return nvmtl_gl_lower_apart(ir, pd, retData, why);
     static NSObject *lock; static dispatch_once_t once; dispatch_once(&once, ^{ lock = [NSObject new]; });
     @synchronized(lock) {
         void *ctx = gGL.ctx_create(), *ret = NULL; size_t retn = 0;
@@ -101,8 +123,8 @@ id<MTLFunction> nvmtl_gl_function(id f, NSError **err) {
     id<MTLFunction> mine = nvmtl_gl_make_function(bc, @"__main", stage, retData, err);
     if (!mine) return nil;
     static int said;
-    if (said++ < 16) nvlog("GL: %s lowered in process (GL IR %lu B + pluginData %lu B -> %lu B AIR) -> ours",
-                           stage.UTF8String, (unsigned long)ir.length, (unsigned long)pd.length, (unsigned long)bc.length);
+    if (said++ < 16) nvlog("GL: %s lowered %s (GL IR %lu B + pluginData %lu B -> %lu B AIR) -> ours",
+                           stage.UTF8String, gGLApart ? "in nvmtl-air-dis" : "in process", (unsigned long)ir.length, (unsigned long)pd.length, (unsigned long)bc.length);
     @synchronized(lock) { if (cache.count >= 4096) [cache removeAllObjects]; cache[key] = mine; }
     return mine;
 }

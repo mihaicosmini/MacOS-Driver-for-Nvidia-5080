@@ -1,0 +1,11 @@
+// The runner of check_int_builtins.py: <source.metal> <input.bin> <output folder> <bytes per element>. Every kernel of the
+// source gets the input (ulong a, b, c per element) in buffer 0, and what it writes to buffer 1 goes to a file.
+#import <Metal/Metal.h>
+#import <IOKit/IOKitLib.h>
+#import <objc/message.h>
+#include <dlfcn.h>
+static id<MTLDevice> device(void){const char*p=getenv("NM_TEST_PLUGIN");if(!p)return MTLCreateSystemDefaultDevice();if(!dlopen(p,RTLD_NOW|RTLD_LOCAL)){puts(dlerror());exit(3);}
+ io_service_t s=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("NVAccel"));return ((id(*)(id,SEL,mach_port_t))objc_msgSend)([NSClassFromString(@"NVMTLDevice") alloc],NSSelectorFromString(@"initWithAcceleratorPort:"),s);}
+int main(int c,char**v){@autoreleasepool{id<MTLDevice>d=device();id<MTLCommandQueue>q=[d newCommandQueue];NSError*e=nil;MTLCompileOptions*o=[MTLCompileOptions new];o.fastMathEnabled=getenv("FAST_MATH")!=0;o.languageVersion=MTLLanguageVersion3_2;id<MTLLibrary>l=[d newLibraryWithSource:[NSString stringWithContentsOfFile:@(v[1]) encoding:4 error:0] options:o error:&e];if(!l){printf("COMPILE %.1500s\n",e.localizedDescription.UTF8String);return 2;}
+NSData*in=[NSData dataWithContentsOfFile:@(v[2])];int N=in.length/24,B=atoi(v[4]);id<MTLBuffer>a=[d newBufferWithBytes:in.bytes length:in.length options:0];dispatch_apply(l.functionNames.count,dispatch_get_global_queue(0,0),^(size_t z){@autoreleasepool{NSString*n=l.functionNames[z];NSError*x=nil;id<MTLFunction>f=[l newFunctionWithName:n constantValues:[MTLFunctionConstantValues new] error:&x];id<MTLComputePipelineState>p=f?[d newComputePipelineStateWithFunction:f error:&x]:nil;if(!p){printf("REFUSED %s %.150s\n",n.UTF8String,x.localizedDescription.UTF8String);return;}
+id<MTLBuffer>r=[d newBufferWithLength:N*B options:0];id<MTLCommandBuffer>cb=[q commandBuffer];id<MTLComputeCommandEncoder>k=[cb computeCommandEncoder];[k setComputePipelineState:p];[k setBuffer:a offset:0 atIndex:0];[k setBuffer:r offset:0 atIndex:1];[k dispatchThreads:MTLSizeMake(N,1,1) threadsPerThreadgroup:MTLSizeMake(32,1,1)];[k endEncoding];[cb commit];[cb waitUntilCompleted];if(cb.error){printf("GPU_ERROR %s\n",n.UTF8String);return;}[[NSData dataWithBytes:r.contents length:N*B] writeToFile:[NSString stringWithFormat:@"%s/%@",v[3],n] atomically:NO];}});}}
