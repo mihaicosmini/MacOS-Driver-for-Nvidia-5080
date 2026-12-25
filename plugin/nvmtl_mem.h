@@ -11,17 +11,39 @@
 #include <stdio.h>
 #include <string.h>
 
+/* How many DEAD records each history table (memories, images, views) keeps. The report needs the recent deaths; a table
+   that kept every one grew for the life of the process, and a compositor makes several images a frame: WindowServer
+   reached 10 GB of records in 14 hours. */
+enum { NVMTL_HISTORY_DEAD = 32768 };
+/* Asked when a table is full: is dropping the oldest dead records worth one pass over it? Only when that frees at least a
+   quarter of the table, so the pass costs a few steps per record added however many records are live. */
+static inline int nvmtl_history_trim_due(uint32_t n, uint64_t dead) { return dead > NVMTL_HISTORY_DEAD && dead - NVMTL_HISTORY_DEAD >= n / 4; }
+
 typedef struct { const void *mem; uint64_t base, size, seq, died; uint32_t type; char kind[40]; } nvmtl_mm_entry;
-typedef struct { nvmtl_mm_entry *e; uint32_t n, cap; uint64_t live, unbased; } nvmtl_mm_state;
+typedef struct { nvmtl_mm_entry *e; uint32_t n, cap; uint64_t live, unbased, dropped; } nvmtl_mm_state;
 typedef struct { const void *img, *mem; uint64_t off; } nvmtl_mb_entry;
 enum { NVMTL_MB_N = 4096 };
 typedef struct { nvmtl_mb_entry e[NVMTL_MB_N]; uint32_t n; } nvmtl_mb_state;   /* the last image binds: image -> memory + offset */
 
 /* "ALIVE" or "DIED at seq N" */
 static inline const char *nvmtl_mm_liveness(uint64_t died, char *buf, size_t cap) { if (died) snprintf(buf, cap, "DIED at seq %llu", (unsigned long long)died); else snprintf(buf, cap, "ALIVE"); return buf; }
+/* drops the oldest dead records, keeping every live one and the newest NVMTL_HISTORY_DEAD dead, in order */
+static inline void nvmtl_mm_trim(nvmtl_mm_state *s)
+{
+    uint64_t dead = s->n - s->live;
+    if (!nvmtl_history_trim_due(s->n, dead)) return;
+    uint32_t out = 0;
+    for (uint32_t i = 0; i < s->n; i++) {
+        if (s->e[i].died && dead > NVMTL_HISTORY_DEAD) { dead--; s->dropped++; continue; }
+        if (out != i) s->e[out] = s->e[i];
+        out++;
+    }
+    s->n = out;
+}
 static inline uint32_t nvmtl_mm_add(nvmtl_mm_state *s, const void *mem, uint64_t base, uint64_t size, uint32_t type, const char *kind, uint64_t seq)
 {
     if (!mem) return 0;
+    if (s->n == s->cap) nvmtl_mm_trim(s);
     if (s->n == s->cap) { const uint32_t cap = s->cap ? s->cap * 2 : 1024; nvmtl_mm_entry *e = (nvmtl_mm_entry *)realloc(s->e, (size_t)cap * sizeof *e); if (!e) return 0; s->e = e; s->cap = cap; }
     nvmtl_mm_entry *e = &s->e[s->n++];
     e->mem = mem; e->base = base; e->size = size; e->type = type; e->seq = seq; e->died = 0; snprintf(e->kind, sizeof e->kind, "%s", kind ? kind : "?");
@@ -49,6 +71,7 @@ static inline const nvmtl_mm_entry *nvmtl_mm_at(const nvmtl_mm_state *s, uint64_
 static inline void nvmtl_mm_describe(const nvmtl_mm_state *s, uint64_t addr, char *line, size_t cap)
 {
     const nvmtl_mm_entry *e = nvmtl_mm_at(s, addr);
+    if (!e && s->dropped) { snprintf(line, cap, "0x%llx is in no memory of the %u records kept (%llu older dead ones were dropped, %llu without a base address)", (unsigned long long)addr, s->n, (unsigned long long)s->dropped, (unsigned long long)s->unbased); return; }
     if (!e) { snprintf(line, cap, "0x%llx is in no memory this process ever mapped (%u memories, %llu without a base address)", (unsigned long long)addr, s->n, (unsigned long long)s->unbased); return; }
     char lv[40]; nvmtl_mm_liveness(e->died, lv, sizeof lv);
     snprintf(line, cap, "0x%llx = %s memory %p (base 0x%llx, size %llu, created seq %llu, %s) + offset %llu", (unsigned long long)addr, e->kind, e->mem,

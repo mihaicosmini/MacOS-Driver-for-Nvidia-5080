@@ -24,12 +24,12 @@ typedef struct { nvmtl_sl_slot *s; uint32_t n; uint64_t writes, allocs, drops; }
 
 typedef struct { const void *img, *mem, *view; uint64_t off, size, seq, died, parked, avail; uint32_t w, h, fmt, storage, placed, pooled, layers, mips, flags, usage, samples, chain; } nvmtl_im_entry;
 /* parked: in a heap/buffer park since this seq, 0 when in use; size: the memory the image needs (its requirement); avail: the memory it was given from its bind offset (0 = unknown) */
-/* heads/chain: a hash index over the append-only history - heads[bucket] is 1 + the newest entry of that bucket, each
+/* heads/chain: a hash index over the history, which is in order of creation and bounded (nvmtl_im_trim) - heads[bucket] is 1 + the newest entry of that bucket, each
    entry's chain is 1 + the next older one. Without it every image death, park and reuse scanned the WHOLE history under
    g_sl_lock: Cyberpunk creates and frees textures every frame, the history only grows, and on 11-07 ~28% of the game's
    main-thread samples sat in that scan inside -[NVMTLTexture dealloc] (the 100-135 ms hitches). */
 enum { NVMTL_IM_BUCKETS = 16384 };
-typedef struct { nvmtl_im_entry *e; uint32_t n, cap; uint64_t live; uint32_t heads[NVMTL_IM_BUCKETS]; } nvmtl_im_state;
+typedef struct { nvmtl_im_entry *e; uint32_t n, cap; uint64_t live, dropped; uint32_t heads[NVMTL_IM_BUCKETS]; } nvmtl_im_state;
 static inline uint32_t nvmtl_im_bucket(const void *img)
 {
     uint64_t key = (uint64_t)(uintptr_t)img;
@@ -39,10 +39,10 @@ static inline uint32_t nvmtl_im_bucket(const void *img)
 typedef struct { const void *view, *img; uint32_t type, base_layer, layers, base_mip, mips; uint32_t s_idx, t_idx; uint64_t s_addr, t_addr, seq, died; uint32_t live_next; } nvmtl_vw_entry;
 /* type: VkImageViewType + 1 (0 = not recorded); s_/t_: the sampled and storage descriptor indices and the header addresses the view carried (0 = not read); seq/died: created / destroyed */
 enum { NVMTL_VW_LIVE_BUCKETS = 4096 };
-/* The history remains append-only. Only live records participate in the hot-path index.
+/* The history is in order of creation and bounded (nvmtl_vw_trim). Only live records participate in the hot-path index.
    Indices, rather than pointers, survive growth of the history allocation. Callers retain
    the existing state lock for both the records and the index. */
-typedef struct { nvmtl_vw_entry *e; uint32_t n, cap, indexed_n, live_heads[NVMTL_VW_LIVE_BUCKETS]; } nvmtl_vw_state;
+typedef struct { nvmtl_vw_entry *e; uint32_t n, cap, dead, indexed_n; uint64_t dropped; uint32_t live_heads[NVMTL_VW_LIVE_BUCKETS]; } nvmtl_vw_state;
 static inline uint32_t nvmtl_vw_live_bucket(const void *view)
 {
     uint64_t key = (uint64_t)(uintptr_t)view;
@@ -87,10 +87,26 @@ static inline void nvmtl_sl_drop(nvmtl_sl_state *s, uint32_t slot, uint64_t seq)
     s->s[slot].state = 2; s->s[slot].drop_seq = seq; s->drops++;
 }
 
+/* drops the oldest dead images, keeping every live one and the newest NVMTL_HISTORY_DEAD dead, and rebuilds the index;
+   an id nvmtl_im_add returned is good until the next add */
+static inline void nvmtl_im_trim(nvmtl_im_state *s)
+{
+    uint64_t dead = s->n - s->live;
+    if (!nvmtl_history_trim_due(s->n, dead)) return;
+    uint32_t out = 0;
+    memset(s->heads, 0, sizeof s->heads);
+    for (uint32_t i = 0; i < s->n; i++) {
+        if (s->e[i].died && dead > NVMTL_HISTORY_DEAD) { dead--; s->dropped++; continue; }
+        if (out != i) s->e[out] = s->e[i];
+        const uint32_t b = nvmtl_im_bucket(s->e[out].img); s->e[out].chain = s->heads[b]; s->heads[b] = ++out;
+    }
+    s->n = out;
+}
 static inline uint32_t nvmtl_im_add(nvmtl_im_state *s, const void *img, const void *mem, uint64_t off, uint64_t size, const void *view,
                                     uint32_t w, uint32_t h, uint32_t fmt, uint32_t storage, uint32_t placed, uint32_t pooled, uint64_t seq)
 {
     if (!img) return 0;
+    if (s->n == s->cap) nvmtl_im_trim(s);
     if (s->n == s->cap) { const uint32_t cap = s->cap ? s->cap * 2 : 4096; nvmtl_im_entry *e = (nvmtl_im_entry *)realloc(s->e, (size_t)cap * sizeof *e); if (!e) return 0; s->e = e; s->cap = cap; }
     nvmtl_im_entry *e = &s->e[s->n++];
     e->img = img; e->mem = mem; e->off = off; e->size = size; e->view = view; e->w = w; e->h = h; e->fmt = fmt; e->storage = storage; e->placed = placed; e->pooled = pooled; e->seq = seq; e->died = 0; e->parked = 0;
@@ -113,9 +129,22 @@ static inline void nvmtl_im_died(nvmtl_im_state *s, const void *img, uint64_t se
 /* a texture object died but its image went to a park for reuse (alive, mapped, recyclable); and the reuse */
 static inline void nvmtl_im_parked(nvmtl_im_state *s, const void *img, uint64_t seq) { nvmtl_im_entry *e = nvmtl_im_by_img(s, img); if (e && !e->died) e->parked = seq ? seq : 1; }
 static inline void nvmtl_im_recycled(nvmtl_im_state *s, const void *img) { nvmtl_im_entry *e = nvmtl_im_by_img(s, img); if (e) e->parked = 0; }
+/* the same bound for the views; the live index is rebuilt by the sync that follows */
+static inline void nvmtl_vw_trim(nvmtl_vw_state *s)
+{
+    if (!nvmtl_history_trim_due(s->n, s->dead)) return;
+    uint32_t out = 0;
+    for (uint32_t i = 0; i < s->n; i++) {
+        if (s->e[i].died && s->dead > NVMTL_HISTORY_DEAD) { s->dead--; s->dropped++; continue; }
+        if (out != i) s->e[out] = s->e[i];
+        out++;
+    }
+    s->n = out; s->indexed_n = UINT32_MAX;
+}
 static inline void nvmtl_vw_add_ex(nvmtl_vw_state *s, const void *view, const void *img, uint32_t type1, uint32_t base_layer, uint32_t layers, uint32_t base_mip, uint32_t mips)
 {
     if (!view || !img) return;
+    if (s->n == s->cap) nvmtl_vw_trim(s);
     if (s->n == s->cap) { const uint32_t cap = s->cap ? s->cap * 2 : 4096; nvmtl_vw_entry *e = (nvmtl_vw_entry *)realloc(s->e, (size_t)cap * sizeof *e); if (!e) return; s->e = e; s->cap = cap; }
     nvmtl_vw_live_sync(s);
     nvmtl_vw_entry *e = &s->e[s->n++]; e->view = view; e->img = img; e->type = type1; e->base_layer = base_layer; e->layers = layers; e->base_mip = base_mip; e->mips = mips;
@@ -143,7 +172,7 @@ static inline void nvmtl_vw_died(nvmtl_vw_state *s, const void *view, uint64_t s
     while (*next) {
         nvmtl_vw_entry *e = &s->e[*next - 1];
         if (e->view == view) {
-            if (!e->died) e->died = seq ? seq : 1;
+            if (!e->died) { e->died = seq ? seq : 1; s->dead++; }
             *next = e->live_next; e->live_next = 0;
         } else next = &e->live_next;
     }
@@ -174,6 +203,7 @@ static inline unsigned nvmtl_vw_index_history(const nvmtl_vw_state *vw, const nv
         if (e->view != now_view) { prev_addr = st ? e->t_addr : e->s_addr; prev_view = e->view; }
     }
     if (n > 1 && prev_view) snprintf(line, sizeof line, "fault context:     verdict: index %u was REISSUED %u time%s; the previous holder's bytes began at 0x%llx - a fault there is a STALE HEADER (the GPU still used the previous holder's header)", idx, n - 1, n == 2 ? "" : "s", (unsigned long long)prev_addr);
+    else if (n == 1 && vw->dropped) snprintf(line, sizeof line, "fault context:     verdict: index %u has one holder in the records kept (%llu older dead views were dropped)", idx, (unsigned long long)vw->dropped);
     else if (n == 1) snprintf(line, sizeof line, "fault context:     verdict: index %u is on its first use", idx);
     else snprintf(line, sizeof line, "fault context:     verdict: index %u has no recorded holder", idx);
     emit(ctx, line);
@@ -297,7 +327,7 @@ static inline void nvmtl_sl_census(const nvmtl_sl_state *sl, const nvmtl_im_stat
         if (x->state == 2) for (uint32_t b = 0; b < NVMTL_SL_NB; b++) if (x->b[b].view && !nvmtl_sl_is_dummy(d, b, x->b[b].view)) { dropped_nondummy++; break; }
     }
     snprintf(line, sizeof line, "fault context: heap slot census: %u live, %u dropped; %u with bindings 0/2 naming different images, %u naming a dead image, %u live without a storage descriptor, %u dropped slots still holding a non-dummy descriptor; %llu images recorded (%llu alive)",
-             live, dropped, mismatch, dead, unwritten2, dropped_nondummy, (unsigned long long)im->n, (unsigned long long)im->live);
+             live, dropped, mismatch, dead, unwritten2, dropped_nondummy, (unsigned long long)(im->n + im->dropped), (unsigned long long)im->live);
     emit(ctx, line);
 }
 #endif

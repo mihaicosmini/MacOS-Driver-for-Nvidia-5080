@@ -7661,7 +7661,7 @@ int nvmtl_vk_cmd_retire_view(nvk_cmdbuf *c, void *view)
     }
     if (c->nrv < c->caprv) { c->rvs[c->nrv++] = view; return 0; }
     nvlog("vk: apps2 attachment-view list realloc FAILED — view %p destroyed now and its pass REFUSED", view);
-    pvkDestroyImageView(g_dev, (VkImageView)view, NULL);
+    nvmtl_vw_note_died(view); pvkDestroyImageView(g_dev, (VkImageView)view, NULL);
     return -1;
 }
 int nvmtl_vk_cmd_attachment_view(nvk_cmdbuf *c, nvk_image *img, int depth, uint32_t level, uint32_t slice, void **out, uint32_t *w, uint32_t *h)
@@ -7868,7 +7868,7 @@ int nvmtl_vk_image_view_create_range_swz(nvk_image *img, uint32_t vkfmt, int a8,
 {
     void *v = NULL;
     if (nvmtl_vk_image_view_create_range(img, vkfmt, a8, baseLevel, levelCount, baseLayer, layerCount, mtl_view_type, &v)) return -1;
-    pvkDestroyImageView(g_dev, (VkImageView)v, NULL);
+    nvmtl_vw_note_died(v); pvkDestroyImageView(g_dev, (VkImageView)v, NULL);
     static const VkComponentSwizzle a8map[6] = { VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_ONE, VK_COMPONENT_SWIZZLE_ZERO,
                                                  VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_R };
     static const VkComponentSwizzle argbmap[6] = { VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_ONE, VK_COMPONENT_SWIZZLE_G,
@@ -8272,7 +8272,7 @@ static void nvmtl_cmd_retire(nvk_cmdbuf *c)
     }
     for (unsigned i = 0; i < c->nfb; i++) pvkDestroyFramebuffer(g_dev, (VkFramebuffer)c->fbs[i], NULL);
     free(c->fbs); c->fbs = NULL; c->nfb = c->capfb = 0; c->fb = NULL;
-    for (unsigned i = 0; i < c->nrv; i++) pvkDestroyImageView(g_dev, (VkImageView)c->rvs[i], NULL);
+    for (unsigned i = 0; i < c->nrv; i++) { nvmtl_vw_note_died(c->rvs[i]); pvkDestroyImageView(g_dev, (VkImageView)c->rvs[i], NULL); }
     free(c->rvs); c->rvs = NULL; c->nrv = c->caprv = 0;
     if (c->ndcache) {
         pthread_mutex_lock(&g_desc_lock);
@@ -10045,7 +10045,7 @@ void nvmtl_vk_image_view_destroy(void *view)
             return;
         }
     }
-    pvkDestroyImageView(g_dev, (VkImageView)view, NULL);
+    nvmtl_vw_note_died(view); pvkDestroyImageView(g_dev, (VkImageView)view, NULL);
 }
 int nvmtl_vk_texel_on(void) { return g_mutable && pvkCreateBufferView != NULL; }
 int nvmtl_vk_texel_view_create(nvk_buffer *b, size_t offset, size_t range, uint32_t vkfmt, int storage, void **alias, void **view, int *storage_ok)

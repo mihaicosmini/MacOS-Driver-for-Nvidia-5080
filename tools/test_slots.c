@@ -126,6 +126,33 @@ int main(void)
     ARM("the image dump writes every image with its memory, shape and lifetime", n == 3 && strstr(first, "image 0xa0 view 0xa1 mem 0xaa off 4096 size 1048576 512x512 fmt 37 storage placed seq 100 died 150"));
     { FILE *mf = tmpfile(); const uint32_t mn = nvmtl_mm_dump(&mm, mf); rewind(mf); char l1[256] = ""; fgets(l1, sizeof l1, mf); fclose(mf);
       ARM("the memory dump writes one line per memory in the resolver's format", mn == 3 && strstr(l1, "memory nvmtl_vk_heap_create_body mem 0xaa base 0x2ef000000 size 67108864 type 0 seq 90 died 777")); }
+    /* a compositor's life: every frame makes and destroys an image, its memory and two views, while a few live on. The
+       tables must stop growing, keep every live record, and still name the recent dead. */
+    {   static nvmtl_im_state i3; static nvmtl_vw_state v3; static nvmtl_mm_state m3; const uint64_t N = 400000; uint32_t c1 = 0;
+        #define H(k) ((const void *)(uintptr_t)(0x100000000ull + (uint64_t)(k) * 16))
+        for (uint64_t k = 0; k < N; k++) {
+            const void *m = H(4 * k), *im_ = H(4 * k + 1), *va = H(4 * k + 2), *vb = H(4 * k + 3);
+            nvmtl_mm_add(&m3, m, 0x1000 * (k + 1), 0x1000, 0, "t", k + 1);
+            const uint32_t id = nvmtl_im_add(&i3, im_, m, 0, 4096, va, (uint32_t)k, 1, 37, 0, 0, 0, k + 1); nvmtl_im_set_params(&i3, id, 1, 1, 0, 0, 1, k + 1);
+            nvmtl_vw_add(&v3, va, im_); nvmtl_vw_add(&v3, vb, im_);
+            if (k % 40000) { nvmtl_im_died(&i3, im_, k + 1); nvmtl_vw_died(&v3, va, k + 1); nvmtl_vw_died(&v3, vb, k + 1); nvmtl_mm_died(&m3, m, k + 1); }
+            if (k == N / 2) c1 = i3.cap + v3.cap + m3.cap;
+        }
+        ARM("the histories stop growing (they kept every dead record: 10 GB in WindowServer)", i3.cap + v3.cap + m3.cap == c1 && i3.cap <= 4 * NVMTL_HISTORY_DEAD && v3.cap <= 4 * NVMTL_HISTORY_DEAD && m3.cap <= 4 * NVMTL_HISTORY_DEAD);
+        int live = 1; for (uint64_t k = 0; k < N; k += 40000) {
+            const nvmtl_im_entry *ie = nvmtl_im_by_img(&i3, H(4 * k + 1)); const nvmtl_mm_entry *me = nvmtl_mm_by_mem(&m3, H(4 * k));
+            live &= ie && !ie->died && ie->w == k && ie->avail == k + 1 && me && !me->died && me->base == 0x1000 * (k + 1)
+                    && nvmtl_vw_find_live(&v3, H(4 * k + 2)) && nvmtl_vw_find_live(&v3, H(4 * k + 3)) && nvmtl_im_by_view(&i3, &v3, H(4 * k + 3)) == ie; }
+        ARM("  every live record survives, however old, and resolves view -> image -> memory", live && i3.live == 10 && m3.live == 10 && v3.n - v3.dead == 20);
+        int recent = 1; for (uint64_t k = N - 10000; k < N; k++) if (k % 40000) {
+            const nvmtl_im_entry *ie = nvmtl_im_by_img(&i3, H(4 * k + 1)); const nvmtl_mm_entry *me = nvmtl_mm_by_mem(&m3, H(4 * k));
+            recent &= ie && ie->died == k + 1 && me && me->died == k + 1 && !nvmtl_vw_find_live(&v3, H(4 * k + 2)); }
+        ARM("  the recent dead are still named with their death", recent && nvmtl_vw_find(&v3, H(4 * (N - 1) + 2))->died == N);
+        ARM("  what was dropped is counted, never lost silently", i3.n + i3.dropped == N && m3.n + m3.dropped == N && v3.n + v3.dropped == 2 * N);
+        char ml[300]; nvmtl_mm_describe(&m3, 0x2800, ml, sizeof ml);
+        ARM("  an address whose record was dropped is not called never mapped", strstr(ml, "older dead ones were dropped") && !strstr(ml, "ever mapped"));
+        #undef H
+        free(i3.e); free(v3.e); free(m3.e); }
     fclose(fp); free(sl.s); free(im.e); free(vw.e); free(mm.e);
     printf("test_slots: %d failed\n", fails);
     return fails ? 1 : 0;
