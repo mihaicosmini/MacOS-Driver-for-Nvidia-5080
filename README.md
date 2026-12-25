@@ -25,6 +25,8 @@
 >   (`plugin/nvmtl_texture_atomics.h`). Tests: `tools/test_texture_atomics.c`, and `tools/check_texture_atomics.m` on the card.
 > - **Queries that refused the whole shader:** `get_array_size` of a depth array, `simd_active_threads_mask`, and `all` and `any` of a
 >   SIMD-group vote (`plugin/nvmtl_air_queries.h`). Tests: `tools/test_air_queries.c`, and `tools/check_queries.m` on the card.
+> - **Sampler arrays.** An `array<sampler, N>` argument with an index known only on the card refused the whole shader
+>   (`plugin/nvmtl_sampler_arrays.h`). Tests: `tools/test_sampler_arrays.c`, and `tools/check_sampler_arrays.m` on the card.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
 > code hash is in the trust list. Use at your own risk and keep a way to boot without it.
