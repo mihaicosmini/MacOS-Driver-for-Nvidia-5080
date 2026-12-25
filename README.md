@@ -12,6 +12,8 @@
 >   bytes, and Simulator processes then crashed with `SIGFPE`. The plugin rewrites such a module and tries again
 >   (`plugin/nvmtl_byte_union.h`). On the GPU the output matches ImageIO within 1/255 for 4x4 and 8x8 blocks.
 >   **Not yet tried inside the Simulator itself.** Test: `tools/test_byte_union.c`.
+> - **CPU use of Chromium and Electron apps.** Their GPU helper polled for as long as the card worked on a frame; it now sleeps on
+>   the completion event, as WindowServer does (`plugin/nvmtl_browser_wait.h`). Test: `tools/test_browser_wait.c`.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
 > code hash is in the trust list. Use at your own risk and keep a way to boot without it.

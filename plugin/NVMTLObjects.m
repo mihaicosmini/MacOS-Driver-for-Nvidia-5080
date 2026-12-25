@@ -243,6 +243,13 @@ static void nvmtl_conf_settle(void)
     for (unsigned i = 0; p && i < p->nknobs && i < 64; i++) if (getenv(p->knobs[i].key)) ctx.envBits |= 1ull << i;
     nvmtl_conf_read_file(forgot);
     nvmtl_os_version_override(me, bid);
+    // A browser's GPU helper sleeps on the completion event instead of polling (nvmtl_browser_wait.h). Recorded like a
+    // conf value, so a child process forgets it.
+    if (nvmtl_browser_wait_wanted(*_NSGetArgc(), *_NSGetArgv(), getenv("NVRM_EVENT_WAIT"), getenv("NVMTL_APP_PROFILE"))) {
+        char rec[3072]; const char *had = getenv("NVMTL_CONF_SET");
+        const int k = snprintf(rec, sizeof rec, "%s%sNVRM_EVENT_WAIT=1", had ? had : "", had && *had ? ";" : "");
+        if (k > 0 && (size_t)k < sizeof rec && !setenv("NVRM_EVENT_WAIT", "1", 1)) { setenv("NVMTL_CONF_SET", rec, 1); nvlog("profile: browser GPU process: waits sleep on the completion event"); }
+    }
     if (p && !nvmtl_app_profile_for(me, bid, getenv("NVMTL_APP_PROFILE"))) {
         nvlog("profile: %s: off (NVMTL_APP_PROFILE=0)", me);
         p = NULL;
