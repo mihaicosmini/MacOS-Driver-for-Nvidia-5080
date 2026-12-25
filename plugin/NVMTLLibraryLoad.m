@@ -37,6 +37,14 @@ static const char *nvmtl_air_dis_path(void) {
     });
     return path[0] ? path : NULL;
 }
+// DYLD_LIBRARY_PATH replaces a library by its file name alone, also for an absolute path and for what Apple's libraries link.
+// The Android Emulator brings a libLLVM.dylib of its own that way. YES when `symbol` of `library` comes from the file at `path`.
+static BOOL nvmtl_library_is(void *library, const char *symbol, const char *path) {
+    void *s = dlsym(library, symbol); Dl_info info; char have[PATH_MAX], want[PATH_MAX];
+    if (!s || !dladdr(s, &info) || !info.dli_fname) return NO;
+    // a library in the dyld shared cache has no file to resolve
+    return !strcmp(info.dli_fname, path) || (realpath(info.dli_fname, have) && realpath(path, want) && !strcmp(have, want));
+}
 #include <unistd.h>
 static inline const char *nvmtl_pick_ll(const char *staged, const char *dev) {
     return access(staged, R_OK) == 0 ? staged : dev;
@@ -722,7 +730,8 @@ static NSString *nvmtl_aircache_path(NSData *air) {
                                                : (nvmtl_air_unroll_wanted(air) ? @"u2.ll" : @"ll")];
 }
 
-static BOOL nvmtl_run_air_opt(const char *input, const char *output) {
+// Runs nvmtl-air-dis with these arguments: argv[0] is filled in here, NULL ends the list. YES when it exits with 0.
+static BOOL nvmtl_run_air_tool(char **argv) {
     posix_spawn_file_actions_t actions;
     int rc = posix_spawn_file_actions_init(&actions);
     if (rc) return NO;
@@ -731,7 +740,7 @@ static BOOL nvmtl_run_air_opt(const char *input, const char *output) {
     pid_t child = -1;
     const char *tool = nvmtl_air_dis_path();
     if (!tool) { posix_spawn_file_actions_destroy(&actions); nvlog("library: nvmtl-air-dis not found beside the plugin"); return NO; }
-    char *argv[] = { (char *)tool, "-S", (char *)input, "-o", (char *)output, NULL };
+    argv[0] = (char *)tool;
     // an empty environment: the tool needs none, and the caller's DYLD_ and other variables are not handed on
     char *noenv[] = { NULL };
     if (!rc) rc = posix_spawn(&child, tool, &actions, NULL, argv, noenv);
@@ -755,6 +764,9 @@ static BOOL nvmtl_run_air_opt(const char *input, const char *output) {
         }
         usleep(10000);
     }
+}
+static BOOL nvmtl_run_air_opt(const char *input, const char *output) {
+    return nvmtl_run_air_tool((char *[]){ NULL, "-S", (char *)input, "-o", (char *)output, NULL });
 }
 
 static void *(*nvLLVMContextCreate)(void);
@@ -890,6 +902,8 @@ static BOOL nvmtl_bitcode_reader_ready(void) {
                          stringByAppendingPathComponent:@"air-runtime/libLLVM.dylib"];
         void *library = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
         if (!library) { nvlog("library: in-memory bitcode reader unavailable: %s", dlerror()); return; }
+        if (!nvmtl_library_is(library, "LLVMContextCreate", path.fileSystemRepresentation)) {
+            nvlog("library: in-memory bitcode reader off - this app's DYLD_LIBRARY_PATH puts another libLLVM in its place"); return; }
 #define NV_LLVM_LOAD(name) do { nv##name = (void *)dlsym(library, #name); if (!nv##name) { nvlog("library: bitcode reader missing " #name); return; } } while (0)
         NV_LLVM_LOAD(LLVMContextCreate);
         NV_LLVM_LOAD(LLVMContextDispose);
