@@ -65,6 +65,7 @@ static nvmtl_translate_fn xlate;
 #include "nvmtl_air_builtins.h"
 #include "nvmtl_air_math.h"
 #include "nvmtl_air_groups.h"
+#include "nvmtl_texture_atomics.h"
 #include "nvmtl_spvcache_name.h"
 #include "nvmtl_pretranslate.h"
 #include "nvmtl_cache_file.h"
@@ -611,6 +612,8 @@ static NSString *nvmtl_air_text_made(NSString *s) {
         if (math) { NSString *g = @(math); free(math); if (g.length) s = g; }
         char *groups = nvmtl_air_groups(s.UTF8String);
         if (groups) { NSString *g = @(groups); free(groups); if (g.length) s = g; }
+        char *atomics = nvmtl_texture_atomics(s.UTF8String);
+        if (atomics) { NSString *g = @(atomics); free(atomics); if (g.length) s = g; }
     }
     if (s.length >= 4096) objc_setAssociatedObject(s, NVMTL_AIRTEXT_KEY, @YES, OBJC_ASSOCIATION_RETAIN);
     return s;
