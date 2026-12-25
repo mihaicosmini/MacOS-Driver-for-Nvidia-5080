@@ -62,6 +62,7 @@ typedef int (*nvmtl_to_uniform_fn)(const uint8_t *, size_t, uint8_t **, size_t *
 static nvmtl_to_uniform_fn xlate_to_uniform;   /* the table of an unlowered module moved to a Uniform block */
 static nvmtl_translate_fn xlate;
 #include "nvmtl_byte_union.h"
+#include "nvmtl_select_guard.h"
 #include "nvmtl_spvcache_name.h"
 #include "nvmtl_pretranslate.h"
 #include "nvmtl_cache_file.h"
@@ -111,7 +112,7 @@ static nvmtl_fc_fn xlate_fc;
 static nvmtl_translate_fn xlate_raw;
 static nvmtl_fc_fn xlate_fc_raw;
 static char *nvmtl_byte_union_retry_text(const char *ll, const char *err) {
-    return nvmtl_byte_union_refusal(err) ? nvmtl_guard_selected_index(nvmtl_byte_union_rewrite(ll)) : NULL;
+    return nvmtl_byte_union_refusal(err) ? nvmtl_byte_union_rewrite(ll) : NULL;
 }
 static int nvmtl_xlate_retrying(const char *ll, const char *stage, uint8_t **out, size_t *out_len, char *err, size_t err_len) {
     const int r = xlate_raw(ll, stage, out, out_len, err, err_len);
@@ -598,7 +599,13 @@ static const void *NVMTL_AIRDIGEST_KEY = &NVMTL_AIRDIGEST_KEY;
 static const void *NVMTL_AIRTEXT_KEY = &NVMTL_AIRTEXT_KEY;
 // Marks text nvmtl_air_to_text made; it is never edited, so state can be kept on it.
 static const void *NVMTL_AIRTG_KEY = &NVMTL_AIRTG_KEY;
+// Every module passes here once, before its digest is taken: a module the select guard changes gets translations of its
+// own in the shader cache, and every other module keeps the ones it has.
 static NSString *nvmtl_air_text_made(NSString *s) {
+    if (s.length && [s rangeOfString:@", ptr addrspace("].location != NSNotFound) {
+        char *guarded = nvmtl_select_guard(s.UTF8String);
+        if (guarded) { NSString *g = @(guarded); free(guarded); if (g.length) s = g; }
+    }
     if (s.length >= 4096) objc_setAssociatedObject(s, NVMTL_AIRTEXT_KEY, @YES, OBJC_ASSOCIATION_RETAIN);
     return s;
 }

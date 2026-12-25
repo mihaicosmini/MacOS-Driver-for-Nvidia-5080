@@ -7,12 +7,6 @@ static void eq(const char *what, const char *in, const char *want) {
     printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) { failed++; printf("--- got\n%s\n", g ? g : "(no rewrite)"); }
     free(g);
 }
-static void sel(const char *what, const char *in, const char *want) {
-    char *g = nvmtl_guard_selected_index(strdup(in));
-    const int ok = !strcmp(g, want ? want : in);
-    printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) { failed++; printf("--- got\n%s\n", g); }
-    free(g);
-}
 #define D "%union.E = type { <4 x i32> }\n"
 #define B "%union.E = type { [16 x i8] }\n"
 int main(void) {
@@ -42,24 +36,6 @@ int main(void) {
     eq("12-byte vector", "%v = type { <3 x i32> }\n  %6 = alloca %v, align 16\n", NULL);
     eq("two members", "%v = type { <2 x i32>, i32 }\n  %6 = alloca %v, align 16\n", NULL);
     eq("empty", "", NULL); eq("null", NULL, NULL);
-#define F "define void @f(ptr addrspace(1) %0) {\n"
-#define G "  %7 = getelementptr inbounds i8, ptr addrspace(1) %2, i64 %6\n"
-#define Z "  %9 = load i8, ptr addrspace(1) %8\n  ret void\n}\n"
-    sel("the second pointer is indexed", F G "  %5 = add i32 1, 2\n  %8 = select i1 %3, ptr addrspace(1) %0, ptr addrspace(1) %7\n" Z,
-        F "  %5 = add i32 1, 2\n  %nvmtl.sel.7 = select i1 %3, i64 0, i64 %6\n  %7 = getelementptr inbounds i8, ptr addrspace(1) %2, i64 %nvmtl.sel.7\n"
-        "  %8 = select i1 %3, ptr addrspace(1) %0, ptr addrspace(1) %7\n" Z);
-    sel("the first pointer is indexed", F G "  %8 = select i1 %3, ptr addrspace(1) %7, ptr addrspace(1) %0, !tbaa !1\n" Z,
-        F "  %nvmtl.sel.7 = select i1 %3, i64 %6, i64 0\n  %7 = getelementptr inbounds i8, ptr addrspace(1) %2, i64 %nvmtl.sel.7\n"
-        "  %8 = select i1 %3, ptr addrspace(1) %7, ptr addrspace(1) %0, !tbaa !1\n" Z);
-    sel("both are indexed: each is guarded", F G "  %17 = getelementptr i32, ptr addrspace(1) %2, i64 %16\n  %8 = select i1 %3, ptr addrspace(1) %7, ptr addrspace(1) %17\n" Z,
-        F "  %nvmtl.sel.7 = select i1 %3, i64 %6, i64 0\n  %7 = getelementptr inbounds i8, ptr addrspace(1) %2, i64 %nvmtl.sel.7\n"
-        "  %nvmtl.sel.17 = select i1 %3, i64 0, i64 %16\n  %17 = getelementptr i32, ptr addrspace(1) %2, i64 %nvmtl.sel.17\n"
-        "  %8 = select i1 %3, ptr addrspace(1) %7, ptr addrspace(1) %17\n" Z);
-    sel("used elsewhere too", F G "  %8 = select i1 %3, ptr addrspace(1) %0, ptr addrspace(1) %7\n  store i8 0, ptr addrspace(1) %7\n" Z, NULL);
-    sel("a constant index", F "  %7 = getelementptr i8, ptr addrspace(1) %2, i64 4\n  %8 = select i1 %3, ptr addrspace(1) %0, ptr addrspace(1) %7\n" Z, NULL);
-    sel("two indices", F "  %7 = getelementptr [4 x i8], ptr %2, i64 0, i64 %6\n  %8 = select i1 %3, ptr %0, ptr %7\n" Z, NULL);
-    sel("same name in another function", F G "  ret void\n}\n" F "  %7 = load ptr, ptr %2\n  %8 = select i1 %3, ptr %0, ptr %7\n" Z, NULL);
-    sel("a select of values", F "  %8 = select i1 %3, i64 0, i64 %7\n" Z, NULL);
     const char *e = "native emitter: owned InBoundsAccessChain violates its access-chain contract: index 0 into %1 (TypeStruct %2) is %3, and a struct member index must be an OpConstant of 32-bit integer type";
     if (!nvmtl_byte_union_refusal(e) || nvmtl_byte_union_refusal("other") || nvmtl_byte_union_refusal(NULL)) { puts("FAIL refusal text"); failed++; }
     printf("%d failed\n", failed); return failed != 0;

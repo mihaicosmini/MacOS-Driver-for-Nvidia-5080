@@ -10,6 +10,9 @@
 >   bytes, and Simulator processes then crashed with `SIGFPE`. The plugin rewrites such a module and tries again
 >   (`plugin/nvmtl_byte_union.h`). On the GPU the output matches ImageIO within 1/255 for 4x4 and 8x8 blocks.
 >   **Not yet tried inside the Simulator itself.** Test: `tools/test_byte_union.c`.
+> - **Reads through a pointer the shader did not choose.** For `p = c ? a : b + k` the generated code read both addresses, so an
+>   out-of-range `k` that the shader had guarded against faulted the GPU channel. The unchosen index is now 0
+>   (`plugin/nvmtl_select_guard.h`). Tests: `tools/test_select_guard.c`, and `tools/repro_select_unchosen.m` on the card.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
 > code hash is in the trust list. Use at your own risk and keep a way to boot without it.
