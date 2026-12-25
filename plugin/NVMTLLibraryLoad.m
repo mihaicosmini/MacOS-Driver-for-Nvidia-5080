@@ -70,9 +70,9 @@ typedef int (*nvmtl_to_uniform_fn)(const uint8_t *, size_t, uint8_t **, size_t *
 static nvmtl_to_uniform_fn xlate_to_uniform;   /* the table of an unlowered module moved to a Uniform block */
 static nvmtl_translate_fn xlate;
 #include "nvmtl_byte_union.h"
-#include "nvmtl_select_guard.h"
 #include "nvmtl_air_builtins.h"
 #include "nvmtl_air_math.h"
+#include "nvmtl_select_guard.h"
 #include "nvmtl_air_groups.h"
 #include "nvmtl_texture_atomics.h"
 #include "nvmtl_air_queries.h"
@@ -622,12 +622,6 @@ static const void *NVMTL_AIRDIGEST_KEY = &NVMTL_AIRDIGEST_KEY;
 static const void *NVMTL_AIRTEXT_KEY = &NVMTL_AIRTEXT_KEY;
 // Marks text nvmtl_air_to_text made; it is never edited, so state can be kept on it.
 static const void *NVMTL_AIRTG_KEY = &NVMTL_AIRTG_KEY;
-// Every module passes here once, before its digest is taken: a module the select guard changes gets translations of its
-// own in the shader cache, and every other module keeps the ones it has.
-static NSString *nvmtl_air_text_made(NSString *s) {
-    if (s.length && [s rangeOfString:@", ptr addrspace("].location != NSNotFound) {
-        char *guarded = nvmtl_select_guard(s.UTF8String);
-        if (guarded) { NSString *g = @(guarded); free(guarded); if (g.length) s = g; }
 // Every module passes here once, before its digest is taken: a module that gets functions added has translations of its
 // own in the shader cache, and every other module keeps the ones it has.
 static NSString *nvmtl_air_text_made(NSString *s) {
@@ -652,6 +646,10 @@ static NSString *nvmtl_air_text_made(NSString *s) {
         if (calls) { NSString *g = @(calls); free(calls); if (g.length) s = g; }
         char *addresses = nvmtl_air_addresses(s.UTF8String);
         if (addresses) { NSString *g = @(addresses); free(addresses); if (g.length) s = g; }
+    }
+    if (s.length && [s rangeOfString:@", ptr addrspace("].location != NSNotFound) {
+        char *guarded = nvmtl_select_guard(s.UTF8String);
+        if (guarded) { NSString *g = @(guarded); free(guarded); if (g.length) s = g; }
     }
     if (s.length >= 4096) objc_setAssociatedObject(s, NVMTL_AIRTEXT_KEY, @YES, OBJC_ASSOCIATION_RETAIN);
     return s;
