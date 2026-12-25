@@ -5,14 +5,8 @@ together, read `docs/HOW-IT-WORKS.md` first.
 
 ## How changes get in
 
-The driver has one maintainer, who reviews and merges every change. You work in your own fork and send a pull request
-to `main`; nothing lands without review. A small pull request with a clear test is merged much faster than a big one.
-
-1. Fork the repository and clone your fork with full history (`git clone` without `--depth`): the tests' negative
-   controls read earlier revisions of the source and fail on a shallow clone.
-2. Make one change on its own branch.
-3. Run the host tests (below). They must pass on your machine before you open the pull request.
-4. Sign off every commit (`git commit -s`, see "Sign-off" below) and open the pull request with the template filled in.
+One change per branch and pull request, into `main`, with a test. The rules are in [CONTRIBUTING.md](CONTRIBUTING.md). Clone with
+full history: some tests read earlier revisions of the source.
 
 ## What you need
 
@@ -84,13 +78,6 @@ older ABI loads, but the framebuffer driver refuses all its memory requests and 
 - No secrets, keys or personal data in code, tests or logs.
 - Fail loud. If a step cannot do what it says, it stops and says why.
 - Keep comments plain: explain why the code does what it does.
-
-## Sign-off
-
-Every commit must be signed off: `git commit -s` adds a `Signed-off-by:` line with your name and email. It certifies
-that you wrote the change, or have the right to submit it, under this repository's licence, as set out in the
-Developer Certificate of Origin (<https://developercertificate.org>). Pull requests with unsigned commits cannot be
-merged.
 
 ## Where to start
 

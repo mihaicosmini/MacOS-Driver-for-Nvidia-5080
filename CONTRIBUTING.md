@@ -1,50 +1,24 @@
 # Contributing
 
-Bug reports and pull requests are welcome. Please read this first; it keeps the queue small enough that every PR
-gets a real review.
+This is an unofficial copy of the NullMoth driver, kept working on one RTX 5080 machine. Reports and pull requests are welcome here.
+Changes meant for the original driver go to [NullMoth](https://github.com/nullmoth/nvidia-macos-driver), under its own rules: it does
+not take AI-written contributions, and most changes here were written with an AI tool. Do not forward them there as your own.
 
-## Reporting a bug
+## Reporting a problem
 
-1. Press Send logs in the 1401 app (Windows or Mac). It gives you a report ID like `NM-ABCD1234`.
-2. Open an issue with the bug form and put the report ID in it.
-3. Describe what you see in a few sentences of your own. The logs are in the report, so don't paste them in.
-
-One problem per issue. If you found the cause, say how you know: what you ran and what it printed.
-
-## No AI-written contributions
-
-Pull requests, issues and review comments must be written by a person who understands them. AI-written code,
-descriptions and bug reports are closed without review.
+Open an issue with your card, macOS version, what you built and what happens. Say whether release 3.4.1 does the same.
 
 ## Pull requests
 
-- Write it yourself and understand it. You have to be able to explain every line and answer review questions about
-  it. PRs that are pasted tool output (long generated descriptions, "say the word and I will add it", changes the
-  author can't explain) are closed without review.
-- One change per PR. A fix, a feature or a cleanup, not all three. Small PRs get merged; 2,000-line PRs sit.
-- Say what you tested. Your card, macOS version, and what you did to check it. "Builds" is not tested.
-- Keep the description short: what was wrong, what you changed, how you tested it. Link the issue.
-- Commit messages: `component: short summary` under 72 characters (`NVRMFB: fix 165 Hz mode missing`), then a
-  plain explanation if one is needed.
-- Comments in code explain why the code does what it does. They are not a log of when you found something.
-- Sign off every commit (`git commit -s`). It certifies you wrote the change or may submit it under this
-  repository's licence (Developer Certificate of Origin, <https://developercertificate.org>).
+- One change per pull request, from its own branch, into `main`.
+- Say what was wrong, what changed, what you tested, and what you did not.
+- Bring a test in `tools/` that fails before the change. Something only the card can show goes into a `tools/check_*` program.
+- Run `python3 tools/run_all_tests.py`. Some tests fail on 3.4.1 already; compare with `main`.
+- When you take a change from another project, keep its author and check its licence. NullMoth's code after commit `9b26f25` is
+  GPL-3.0 and cannot go into `plugin/`, which is PolyForm Noncommercial here.
+- Add a line to the [changelog](CHANGELOG.md), under "After 3.4.1", and to the table in the README when users would notice it.
+- A pull request is merged once its checks pass. No force pushes to `main`.
 
-Kernel changes (`kexts/`) need a boot on real hardware before they can be merged, because a bad kext stops the
-machine from starting. Say which card you booted it on.
+Kernel changes (`kexts/`) need a start on real hardware first, because a bad kext stops the machine from starting.
 
-## Where help is needed
-
-See the issues labelled `help wanted`. The areas with the most open problems:
-
-- Turing (GTX 16, RTX 20): flicker and black screens on cards with a small BAR.
-- Display: ultrawide and high refresh rate modes, hot-plugging a monitor.
-- Video: hardware decode in sandboxed processes (Chrome, Photos).
-- Laptops: machines where the screen is wired to the Intel GPU.
-
-If you own a card we haven't tested, a working report (the "It works" form) is as useful as code.
-
-## Building
-
-See [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) for the layout of the source and how each part is built.
-Setting up, the tests and the rules for changes are in [DEVELOPING.md](DEVELOPING.md).
+How the parts fit together: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md). Setting up and tests: [DEVELOPING.md](DEVELOPING.md).

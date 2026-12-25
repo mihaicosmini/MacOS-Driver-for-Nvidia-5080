@@ -1,5 +1,8 @@
 # Security
 
+> For something this copy changed, open an issue here that asks for a private contact, without the details.
+> The text below is NullMoth's, about their own releases.
+
 ## Reporting a vulnerability
 
 Report it privately through GitHub: [open a security advisory](https://github.com/nullmoth/nvidia-macos-driver/security/advisories/new).

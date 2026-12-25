@@ -1,5 +1,30 @@
 # Changelog
 
+Changes of this repository come first; the sections from 3.4.1 down are NullMoth's.
+
+## After 3.4.1 (this repository)
+
+### Fixed
+- **WindowServer memory growth.** The image, view and memory history tables kept every dead record for the life of the process. They now keep all live records and the newest 32,768 dead ones. On an RTX 5080 (macOS 26.7.4), WindowServer had reached 13 GB after about 14 hours; with the change it stayed at about 1.2 GB over the first half hour. Test: `tools/test_slots.c`.
+- **ASTC decoder of the iOS Simulator.** The translator refused the Simulator's `astc` kernel, which reads a 16-byte union through bytes, and Simulator processes then crashed with `SIGFPE`. The plugin rewrites such a module and tries again (`plugin/nvmtl_byte_union.h`). On the GPU the output matches ImageIO within 1/255 for 4x4 and 8x8 blocks. Test: `tools/test_byte_union.c`.
+- **Reads through a pointer the shader did not choose.** For `p = c ? a : b + k` the generated code read both addresses, so an out-of-range `k` that the shader had guarded against faulted the GPU channel. The unchosen index is now 0 (`plugin/nvmtl_select_guard.h`). Tests: `tools/test_select_guard.c`, and `tools/repro_select_unchosen.m` on the card. (#1)
+- **Mip levels of a copied tiled texture** were left empty. By Lamaaar, taken from the NullMoth driver. (#2)
+- **Shader cache in sandboxed apps.** They had no folder to write to and translated the same shaders at every start. By Nishimiya404, taken from the NullMoth driver. (#3)
+- **Several threads that ask for the same shader variant** now share one translation. By Ethan, taken from the NullMoth driver. (#4)
+- **A barrier on the render targets of its own pass** now ends the pass, so later draws see what was drawn. By Lamaaar, taken from the NullMoth driver. (#5)
+- **Integer functions that refused the whole shader.** `clz(uint3)`, `rotate(uint2, ...)`, `mulhi` and `madsat` outside a 32-bit scalar, `median3` of integers, `reverse_bits(ulong)` and others had no translation. They are now added to the module (`plugin/nvmtl_air_builtins.h`). Tests: `tools/test_air_builtins.c`, and `tools/check_int_builtins.py` on the card. (#6)
+- **Float functions with wrong results.** With fast math `tanh` gave NaN for large arguments, `atan2(0, 0)` gave 2.356, `fmod(245, 245)` gave 245, and `asinh` and `acosh` overflowed. `nextafter`, `sinpi` of a vector and `ldexp` of a half refused the whole shader (`plugin/nvmtl_air_math.h`). Tests: `tools/test_air_math.c`, and `tools/check_math_functions.py` on the card. (#7)
+- **SIMD-group and quad-group functions, and `atomic_float`.** `simd_product`, the prefix products, rotations up and any atomic load, store or exchange of a float refused the whole shader. In a kernel, `quad_sum`, `quad_min` and `quad_max` counted threads that were not active (`plugin/nvmtl_air_groups.h`). Tests: `tools/test_air_groups.c`, and `tools/check_group_functions.m` on the card. (#8)
+- **Atomics on textures.** Every add, min, max, exchange and the like on a 2D, 2D array or 3D texture refused the whole shader (`plugin/nvmtl_texture_atomics.h`). Tests: `tools/test_texture_atomics.c`, and `tools/check_texture_atomics.m` on the card. (#9)
+- **Queries that refused the whole shader:** `get_array_size` of a depth array, `simd_active_threads_mask`, and `all` and `any` of a SIMD-group vote (`plugin/nvmtl_air_queries.h`). Tests: `tools/test_air_queries.c`, and `tools/check_queries.m` on the card. (#10)
+- **CPU use of Chromium and Electron apps.** Their GPU helper polled for as long as the card worked on a frame; it now sleeps on the completion event, as WindowServer does (`plugin/nvmtl_browser_wait.h`). Test: `tools/test_browser_wait.c`. (#11)
+- **Sampler arrays.** An `array<sampler, N>` argument with an index known only on the card refused the whole shader (`plugin/nvmtl_sampler_arrays.h`). Tests: `tools/test_sampler_arrays.c`, and `tools/check_sampler_arrays.m` on the card. (#12)
+- **Pointer arithmetic on buffers.** The distance between two pointers was always 0, an address a shader wrote to memory was 0, and `p < end` refused the shader (`plugin/nvmtl_air_addresses.h`). Tests: `tools/test_air_addresses.c`, and `tools/check_buffer_addresses.m` on the card. (#13)
+- **Kernels that encode commands on the GPU.** They wrote to a made-up address and the process lost the GPU. The commands now go to real memory; they still do not run. Test: `tools/check_gpu_commands.m`, on the card. (#14)
+- **Arrays of textures in argument buffers.** Every element but the first read as 0, for a constant and for a run-time index, and an argument encoder wrote only the first one. A shader that only asked for a size, or only read depth, got 0 (`plugin/nvmtl_argument_arrays.h`). Tests: `tools/test_argument_arrays.c`, and `tools/check_argument_arrays.m` on the card. (#15)
+- **Textures chosen when the shader runs.** A choice by a branch and a condition together refused the shader, and one of four by conditions alone read 0. The background shader of the iOS Simulator wallpaper is one (`plugin/nvmtl_texture_choice.h`). Tests: `tools/test_texture_choice.c`, and `tools/check_texture_choice.m` on the card. (#16)
+- **Apps with a libLLVM of their own.** `DYLD_LIBRARY_PATH` puts such a library in place of Apple's, and the first OpenGL draw hung or crashed. The Android Emulator stopped this way with Hardware graphics. The shaders are now lowered in `nvmtl-air-dis`, so that program has to be rebuilt too (`build/build_air_dis.sh`). Test: `tools/check_foreign_llvm.sh`. (#17)
+
 ## 3.4.1
 
 ### Fixed
