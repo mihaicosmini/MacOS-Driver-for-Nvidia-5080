@@ -15,6 +15,9 @@
 > - **Integer functions that refused the whole shader.** `clz(uint3)`, `rotate(uint2, ...)`, `mulhi` and `madsat` outside a 32-bit
 >   scalar, `median3` of integers, `reverse_bits(ulong)` and others had no translation. They are now added to the module
 >   (`plugin/nvmtl_air_builtins.h`). Tests: `tools/test_air_builtins.c`, and `tools/check_int_builtins.py` on the card.
+> - **Float functions with wrong results.** With fast math `tanh` gave NaN for large arguments, `atan2(0, 0)` gave 2.356, `fmod(245, 245)`
+>   gave 245, and `asinh` and `acosh` overflowed. `nextafter`, `sinpi` of a vector and `ldexp` of a half refused the whole shader
+>   (`plugin/nvmtl_air_math.h`). Tests: `tools/test_air_math.c`, and `tools/check_math_functions.py` on the card.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
 > code hash is in the trust list. Use at your own risk and keep a way to boot without it.
