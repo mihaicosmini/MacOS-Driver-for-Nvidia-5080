@@ -32,6 +32,9 @@
 >   and an argument encoder wrote only the first one. A shader that only asked for a size, or only read depth, got 0
 >   (`plugin/nvmtl_argument_arrays.h`). Tests: `tools/test_argument_arrays.c`,
 >   and `tools/check_argument_arrays.m` on the card.
+> - **Textures chosen when the shader runs.** A choice by a branch and a condition together refused the shader, and one of four
+>   by conditions alone read 0. The wallpaper of the iOS Simulator stayed black for this (`plugin/nvmtl_texture_choice.h`).
+>   Tests: `tools/test_texture_choice.c`, and `tools/check_texture_choice.m` on the card.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
 > code hash is in the trust list. Use at your own risk and keep a way to boot without it.
