@@ -25,6 +25,9 @@
 >   SIMD-group vote (`plugin/nvmtl_air_queries.h`). Tests: `tools/test_air_queries.c`, and `tools/check_queries.m` on the card.
 > - **Sampler arrays.** An `array<sampler, N>` argument with an index known only on the card refused the whole shader
 >   (`plugin/nvmtl_sampler_arrays.h`). Tests: `tools/test_sampler_arrays.c`, and `tools/check_sampler_arrays.m` on the card.
+> - **Pointer arithmetic on buffers.** The distance between two pointers was always 0, an address a shader wrote to memory was 0,
+>   and `p < end` refused the shader (`plugin/nvmtl_air_addresses.h`). Tests: `tools/test_air_addresses.c`, and
+>   `tools/check_buffer_addresses.m` on the card.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
 > code hash is in the trust list. Use at your own risk and keep a way to boot without it.
