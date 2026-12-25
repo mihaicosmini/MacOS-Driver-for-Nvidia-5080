@@ -80,6 +80,7 @@ static nvmtl_translate_fn xlate;
 #include "nvmtl_air_addresses.h"
 #include "nvmtl_argument_arrays.h"
 #include "nvmtl_texture_choice.h"
+#include "nvmtl_cube_reads.h"
 #include "nvmtl_spvcache_name.h"
 #include "nvmtl_pretranslate.h"
 #include "nvmtl_cache_file.h"
@@ -640,6 +641,8 @@ static NSString *nvmtl_air_text_made(NSString *s) {
         if (samplers) { NSString *g = @(samplers); free(samplers); if (g.length) s = g; }
         char *choice = nvmtl_texture_choice(s.UTF8String);
         if (choice) { NSString *g = @(choice); free(choice); if (g.length) s = g; }
+        char *cubes = nvmtl_cube_reads(s.UTF8String);   // after the choice, which gives each texture a read of its own
+        if (cubes) { NSString *g = @(cubes); free(cubes); if (g.length) s = g; }
         char *arrays = nvmtl_argument_arrays(s.UTF8String);
         if (arrays) { NSString *g = @(arrays); free(arrays); if (g.length) s = g; }
         char *calls = nvmtl_argument_calls(s.UTF8String);
