@@ -624,6 +624,8 @@ static NSString *nvmtl_air_text_made(NSString *s) {
         if (samplers) { NSString *g = @(samplers); free(samplers); if (g.length) s = g; }
         char *arrays = nvmtl_argument_arrays(s.UTF8String);
         if (arrays) { NSString *g = @(arrays); free(arrays); if (g.length) s = g; }
+        char *calls = nvmtl_argument_calls(s.UTF8String);
+        if (calls) { NSString *g = @(calls); free(calls); if (g.length) s = g; }
         char *addresses = nvmtl_air_addresses(s.UTF8String);
         if (addresses) { NSString *g = @(addresses); free(addresses); if (g.length) s = g; }
     }

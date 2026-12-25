@@ -9,6 +9,9 @@
 // entry point reads at a constant index. Arrays of writable textures have no run-time index this way and are left alone
 // where the shader uses one.
 #include "nvmtl_air_addresses.h"
+// The translator also looks for textures in argument buffers only when the module's text names one of the calls that sample,
+// gather, read or write a colour texture. A shader that only asks for a size, or only reads depth textures, got 0. Such a
+// module gets a comment that names one (nvmtl_argument_calls).
 #define NVMTL_AA_ALL 16
 #define NVMTL_AA_USED 64
 
@@ -89,6 +92,21 @@ static int nvmtl_aa_param(const char *define, unsigned want, char *out, size_t c
         else if (!depth && (*p == ',' || *p == ')')) { if (!want--) return last && nvmtl_sa_name(last, out, cap) != NULL; last = NULL; if (*p == ')') return 0; }
     }
     return 0;
+}
+// The module with the comment (malloc'd), or NULL when nothing needs it.
+static char *nvmtl_argument_calls(const char *ll) {
+    static const char *const known[] = { "@air.sample_", "@air.gather_", "@air.read_texture", "@air.write_texture", "@air.write_imageblock_slice_to_texture" };
+    static const char note[] = "\n; @air.sample_ is not called, but textures in argument buffers are used\n";
+    if (!ll || !strstr(ll, "!\"air.indirect_argument\"") || !strstr(ll, "!\"air.texture\"")) return NULL;
+    for (size_t i = 0; i < sizeof known / sizeof *known; i++) if (strstr(ll, known[i])) return NULL;
+    for (const char *p = ll; (p = strstr(p, "\ndeclare ")); p++) {
+        const char *e = p + 1 + strcspn(p + 1, "\n"), *at = strstr(p + 1, "@air."), *t; if (!at || at > e) continue;
+        const char *open = at + strcspn(at, "(\n"); t = strstr(at, "_texture_"); const char *d = strstr(at, "_depth_");
+        if (!((t && t < open) || (d && d < open))) continue;
+        const size_t n = strlen(ll); char *o = malloc(n + sizeof note); if (!o) return NULL;
+        memcpy(o, ll, n); memcpy(o + n, note, sizeof note); return o;
+    }
+    return NULL;
 }
 // The rewritten module (malloc'd), or NULL when nothing needs it.
 static char *nvmtl_argument_arrays(const char *ll) {

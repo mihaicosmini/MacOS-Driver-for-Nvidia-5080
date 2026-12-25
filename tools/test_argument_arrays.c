@@ -35,5 +35,9 @@ int main(void) {
     eq("samplers and numbers", HEAD META ARG INFO "!5 = !{" FIELD(0, 32, 0, "array<sampler, 4>", 6) ", " FIELD(32, 4, 8, "float", 6) "}\n" NODE(6, 0, 4, "sampler", "array<sampler, 4>"), NULL);
     eq("a node that is not there", HEAD META ARG INFO S40, NULL);
     eq("nothing", "", NULL); if (nvmtl_argument_arrays(NULL)) failed++;
+#define SIZE "declare i32 @air.get_width_texture_2d(ptr addrspace(1), i32)\n"
+    char *g = nvmtl_argument_calls(HEAD META ARG INFO S40 NODE(6, 0, 1, "sample", T2) SIZE); if (!g || !strstr(g, "\n; @air.sample_")) { failed++; puts("FAIL a size alone"); } free(g);
+    if (nvmtl_argument_calls(HEAD META ARG INFO S40 NODE(6, 0, 1, "sample", T2) SIZE "declare void @air.read_texture_2d.v4f32()\n")) { failed++; puts("FAIL a size and a read"); }
+    if (nvmtl_argument_calls(HEAD META ARG INFO S40 NODE(6, 0, 1, "sample", T2)) || nvmtl_argument_calls(HEAD META SIZE) || nvmtl_argument_calls(NULL)) { failed++; puts("FAIL no texture used"); }
     printf("%d failed\n", failed); return failed != 0;
 }

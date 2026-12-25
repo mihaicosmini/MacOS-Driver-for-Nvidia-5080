@@ -29,6 +29,9 @@ static const struct { const char *what, *fields, *body; int count, kind; want w;
     { "loop", "array<texture2d<float>,4> t;", "uint n=0;for(uint j=0;j<=(i&3);j++)n+=" V("a.t[j].read(uint2(0)).x") ";r[i]=n;", 4, 0, ^uint32_t(uint32_t i) { uint32_t j = (i & 3) + 1; return j * (j + 1) / 2; } },
     { "layered", "array<texture2d_array<float>,3> t;", "r[i]=" V("a.t[i%3].read(uint2(0),i&1).x") ";", 3, 1, ^uint32_t(uint32_t i) { return i % 3 + 1 + (i & 1) * 100; } },
     { "depth arrays", "array<depth2d_array<float>,2> t;", "r[i]=" V("a.t[i&1].sample(s,float2(.5),1)") ";", 2, 2, ^uint32_t(uint32_t i) { return (i & 1) + 101; } },
+    { "size alone", "texture2d<float> x;texture2d<float> t;", "r[i]=a.x.get_width()+a.t.get_height()*10;", 2, 0, ^uint32_t(uint32_t i) { return 11; } },
+    { "size alone, array", "array<texture2d<float>,3> t;", "r[i]=a.t[i%3].get_width();", 3, 0, ^uint32_t(uint32_t i) { return 1; } },
+    { "depth read alone", "depth2d_array<float> x;depth2d_array<float> t;", "r[i]=" V("a.t.read(uint2(0),i&1)") ";", 2, 2, ^uint32_t(uint32_t i) { return 2 + (i & 1) * 100; } },
     { "written", "array<texture2d<float,access::write>,2> t;", "if(i==0){a.t[0].write(float4(9/255.),uint2(0));a.t[1].write(float4(8/255.),uint2(0));}r[i]=1;", 2, 3, ^uint32_t(uint32_t i) { return 1; } },
 };
 int main(void) { @autoreleasepool {

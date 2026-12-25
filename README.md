@@ -29,7 +29,8 @@
 >   and `p < end` refused the shader (`plugin/nvmtl_air_addresses.h`). Tests: `tools/test_air_addresses.c`, and
 >   `tools/check_buffer_addresses.m` on the card.
 > - **Arrays of textures in argument buffers.** Every element but the first read as 0, for a constant and for a run-time index,
->   and an argument encoder wrote only the first one (`plugin/nvmtl_argument_arrays.h`). Tests: `tools/test_argument_arrays.c`,
+>   and an argument encoder wrote only the first one. A shader that only asked for a size, or only read depth, got 0
+>   (`plugin/nvmtl_argument_arrays.h`). Tests: `tools/test_argument_arrays.c`,
 >   and `tools/check_argument_arrays.m` on the card.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
