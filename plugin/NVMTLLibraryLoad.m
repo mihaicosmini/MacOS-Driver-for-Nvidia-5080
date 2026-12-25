@@ -69,6 +69,7 @@ static nvmtl_translate_fn xlate;
 #include "nvmtl_air_queries.h"
 #include "nvmtl_sampler_arrays.h"
 #include "nvmtl_air_addresses.h"
+#include "nvmtl_argument_arrays.h"
 #include "nvmtl_spvcache_name.h"
 #include "nvmtl_pretranslate.h"
 #include "nvmtl_cache_file.h"
@@ -621,6 +622,10 @@ static NSString *nvmtl_air_text_made(NSString *s) {
         if (queries) { NSString *g = @(queries); free(queries); if (g.length) s = g; }
         char *samplers = nvmtl_sampler_arrays(s.UTF8String);
         if (samplers) { NSString *g = @(samplers); free(samplers); if (g.length) s = g; }
+        char *arrays = nvmtl_argument_arrays(s.UTF8String);
+        if (arrays) { NSString *g = @(arrays); free(arrays); if (g.length) s = g; }
+        char *calls = nvmtl_argument_calls(s.UTF8String);
+        if (calls) { NSString *g = @(calls); free(calls); if (g.length) s = g; }
         char *addresses = nvmtl_air_addresses(s.UTF8String);
         if (addresses) { NSString *g = @(addresses); free(addresses); if (g.length) s = g; }
     }
@@ -2229,6 +2234,10 @@ static NSString *nvmtl_air_quoted_before(NSString *line, NSUInteger at, NSUInteg
     if (start) *start = q.location;
     return [line substringWithRange:NSMakeRange(q.location + 2, at - 1 - (q.location + 2))];
 }
+// The struct of an argument as the application declared it: nvmtl_argument_arrays.h keeps it beside the translator's.
+static NSString *nvmtl_air_struct_node(NSString *line) {
+    return nvmtl_air_node_after(line, @"nvmtl.struct_type_info", 0, NULL) ?: nvmtl_air_node_after(line, @"air.struct_type_info", 0, NULL);
+}
 static void nvmtl_air_walk_struct(NSDictionary *nodes, NSString *node, NSString *bufKey, NSMutableDictionary *members, NSMutableDictionary *types, NSMutableSet *seen) {
     if (!node || [seen containsObject:node]) return;
     [seen addObject:node];
@@ -2324,7 +2333,7 @@ NSDictionary *nvmtl_air_names(NVMTLFunction *fn)
             args[k] = name;
             NSString *tn = nvmtl_air_quoted_after(line, @"air.arg_type_name", 0); if (tn) types[k] = tn;
             if ([kind isEqualToString:@"buffer"]) {
-                NSString *st = nvmtl_air_node_after(line, @"air.struct_type_info", 0, NULL);
+                NSString *st = nvmtl_air_struct_node(line);
                 if (st) nvmtl_air_walk_struct(nodes, st, [NSString stringWithFormat:@"%ld", (long)loc], members, types, [NSMutableSet new]);
                 if (st) nvmtl_air_plain_struct(nodes, st, loc, plain);
             }
@@ -2539,7 +2548,7 @@ static void nvmtl_air_argbuf_walk(NSDictionary *nodes, NSString *node, NSUIntege
                 // a pointer to another argument buffer (`constant Inner *p [[id(n)]]`): its own struct's members, so that
                 // -newArgumentEncoderForBufferAtIndex: can encode the buffer it points at
                 if (leaf && [leaf rangeOfString:@"!\"air.indirect_buffer\""].location != NSNotFound) {
-                    NSString *inner = nvmtl_air_node_after(leaf, @"air.struct_type_info", 0, NULL);
+                    NSString *inner = nvmtl_air_struct_node(leaf);
                     if (inner) {
                         NSMutableArray *nested = [NSMutableArray array];
                         nvmtl_air_argbuf_walk(nodes, inner, 0, 0, depth + 1, bufferIndex, nested);
@@ -2549,6 +2558,20 @@ static void nvmtl_air_argbuf_walk(NSDictionary *nodes, NSString *node, NSUIntege
                     }
                 }
                 [out addObject:fld];
+                // an array of handles (array<texture2d<float>, N>, or texture2d<float> t[N]): element k has the next [[id]] and the
+                // next eight bytes. The C array's length is the member's own count, the other's is the second number of its location
+                const NSUInteger declared = (NSUInteger)[[tok[j + 2] substringFromIndex:4] integerValue];
+                NSUInteger count = declared;
+                if (!declared) {
+                    const NSRange l = [leaf rangeOfString:@"!\"air.location_index\", i32 "], c = l.location == NSNotFound ? l : [leaf rangeOfString:@", i32 " options:0 range:NSMakeRange(NSMaxRange(l), leaf.length - NSMaxRange(l))];
+                    if (c.location != NSNotFound) count = (NSUInteger)MAX(0, [[leaf substringFromIndex:NSMaxRange(c)] integerValue]);
+                }
+                if (([kind isEqualToString:@"texture"] || [kind isEqualToString:@"sampler"]) && count > 1 && size == (declared ? 8 : 8 * count)) {
+                    fld[@"size"] = @8;
+                    for (NSUInteger k = 1; k < MIN(count, (NSUInteger)65536); k++) {
+                        NSMutableDictionary *one = [fld mutableCopy]; one[@"argument_index"] = @(baseId + (NSUInteger)rel + k); one[@"field_offset"] = @(baseOff + off + 8 * k); [out addObject:one];
+                    }
+                }
             }
         }
         i = j + 7;
@@ -2584,7 +2607,7 @@ NSArray<NSDictionary *> *nvmtl_air_argbuf_layout(NVMTLFunction *fn, NSUInteger b
         if (nvmtl_air_i32_after(line, @"air.location_index") != (NSInteger)bufferIndex) continue;
         if (size) *size = (NSUInteger)MAX(0, nvmtl_air_i32_after(line, @"air.arg_type_size"));
         if (align) *align = (NSUInteger)MAX(0, nvmtl_air_i32_after(line, @"air.arg_type_align_size"));
-        NSString *st = nvmtl_air_node_after(line, @"air.struct_type_info", 0, NULL);
+        NSString *st = nvmtl_air_struct_node(line);
         if (st) nvmtl_air_argbuf_walk(nodes, st, 0, 0, 0, bufferIndex, out);
         break;
     }

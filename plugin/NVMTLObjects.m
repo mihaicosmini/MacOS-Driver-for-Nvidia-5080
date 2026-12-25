@@ -2642,8 +2642,9 @@ static NVMTLArgument *nvmtl_build_buffer_argument(NVMTLFunction *fn, NSUInteger 
         NVMTLStructMember *m = [NVMTLStructMember new];
         m->_offset = [f0[@"field_offset"] unsignedLongValue]; m->_argIndex = [f0[@"argument_index"] unsignedLongValue];
         NSString *mk = [bufKeyPrefix stringByAppendingFormat:@"%lu", (unsigned long)m->_argIndex];
-        m->_name = memberNames[mk] ?: [NSString stringWithFormat:@"field%lu", (unsigned long)m->_argIndex];
         NSString *tn = types[mk]; NSString *kind = kindAt[f0[@"field_offset"]];
+        if (!memberNames[mk] && [kind isEqualToString:@"texture"]) continue;   // a later element of an array (nvmtl_argument_arrays.h): the application sees one member
+        m->_name = memberNames[mk] ?: [NSString stringWithFormat:@"field%lu", (unsigned long)m->_argIndex];
         if ([kind isEqualToString:@"sampler"]) m->_dataType = MTLDataTypeSampler;
         else if ([kind isEqualToString:@"texture"]) m->_dataType = MTLDataTypeTexture;
         else if ([f0[@"resource_buffer_index"] isKindOfClass:[NSNumber class]]) m->_dataType = MTLDataTypePointer;
