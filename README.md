@@ -21,6 +21,8 @@
 >   were not active (`plugin/nvmtl_air_groups.h`). Tests: `tools/test_air_groups.c`, and `tools/check_group_functions.m` on the card.
 > - **Atomics on textures.** Every add, min, max, exchange and the like on a 2D, 2D array or 3D texture refused the whole shader
 >   (`plugin/nvmtl_texture_atomics.h`). Tests: `tools/test_texture_atomics.c`, and `tools/check_texture_atomics.m` on the card.
+> - **Queries that refused the whole shader:** `get_array_size` of a depth array, `simd_active_threads_mask`, and `all` and `any` of a
+>   SIMD-group vote (`plugin/nvmtl_air_queries.h`). Tests: `tools/test_air_queries.c`, and `tools/check_queries.m` on the card.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
 > code hash is in the trust list. Use at your own risk and keep a way to boot without it.
