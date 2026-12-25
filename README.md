@@ -33,7 +33,7 @@
 >   (`plugin/nvmtl_argument_arrays.h`). Tests: `tools/test_argument_arrays.c`,
 >   and `tools/check_argument_arrays.m` on the card.
 > - **Textures chosen when the shader runs.** A choice by a branch and a condition together refused the shader, and one of four
->   by conditions alone read 0. The wallpaper of the iOS Simulator stayed black for this (`plugin/nvmtl_texture_choice.h`).
+>   by conditions alone read 0. The background shader of the iOS Simulator wallpaper is one (`plugin/nvmtl_texture_choice.h`).
 >   Tests: `tools/test_texture_choice.c`, and `tools/check_texture_choice.m` on the card.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
