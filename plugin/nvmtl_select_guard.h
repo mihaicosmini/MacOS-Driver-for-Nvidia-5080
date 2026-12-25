@@ -53,16 +53,40 @@ static void nvmtl_sg_put(nvmtl_sg_out *o, const char *p, size_t n) {
     memcpy(o->p + o->n, p, n); o->n += n; o->p[o->n] = 0;
 }
 static void nvmtl_sg_puts(nvmtl_sg_out *o, const char *s) { nvmtl_sg_put(o, s, strlen(s)); }
-// The line that defines `s` in the function text before `at`: past "  %name = ", or NULL.
-static const char *nvmtl_sg_definition(const char *fn, const char *at, nvmtl_sg_span s) {
-    for (const char *e = at; e > fn; ) {
-        const char *l = e - 1;                                   // the newline that ends the line above
-        while (l > fn && l[-1] != '\n') l--;
-        if ((size_t)(e - l) > s.n + 5 && l[0] == ' ' && l[1] == ' ' && !memcmp(l + 2, s.p, s.n) &&
-            !memcmp(l + 2 + s.n, " = ", 3)) return l + 5 + s.n;
-        e = l;
+// The getelementptr lines of one function, by name. Filled once per function that has a select of pointers, so a module
+// is read a fixed number of times however many selects it has.
+typedef struct { nvmtl_sg_span name; const char *def; } nvmtl_sg_entry;
+typedef struct { nvmtl_sg_entry *slot; size_t cap, used; const char *fn; } nvmtl_sg_table;
+static size_t nvmtl_sg_hash(nvmtl_sg_span s) { size_t h = 1469598103u; while (s.n--) h = (h ^ (unsigned char)*s.p++) * 1099511627776003u; return h ^ h >> 29; }
+static nvmtl_sg_entry *nvmtl_sg_slot(const nvmtl_sg_table *t, nvmtl_sg_span s) {
+    size_t i = nvmtl_sg_hash(s) & (t->cap - 1);
+    while (t->slot[i].def && (t->slot[i].name.n != s.n || memcmp(t->slot[i].name.p, s.p, s.n))) i = (i + 1) & (t->cap - 1);
+    return &t->slot[i];
+}
+static int nvmtl_sg_fill(nvmtl_sg_table *t, const char *fn) {
+    if (t->fn == fn) return 1;
+    if (t->cap) memset(t->slot, 0, t->cap * sizeof *t->slot);
+    t->used = 0; t->fn = fn;
+    for (const char *l = fn; *l && *l != '}'; ) {
+        const char *e = nvmtl_sg_eol(l), *p = l; nvmtl_sg_span name;
+        if (nvmtl_sg_lit(&p, "  ") && nvmtl_sg_local(&p, &name) && nvmtl_sg_lit(&p, " = ") && !strncmp(p, "getelementptr ", 14)) {
+            if (t->used * 2 >= t->cap) {
+                const nvmtl_sg_table old = *t;
+                t->cap = old.cap ? old.cap * 2 : 1024;
+                if (!(t->slot = calloc(t->cap, sizeof *t->slot))) { free(old.slot); *t = (nvmtl_sg_table){ 0 }; return 0; }
+                for (size_t i = 0; i < old.cap; i++) if (old.slot[i].def) *nvmtl_sg_slot(t, old.slot[i].name) = old.slot[i];
+                free(old.slot);
+            }
+            *nvmtl_sg_slot(t, name) = (nvmtl_sg_entry){ name, p }; t->used++;
+        }
+        l = *e ? e + 1 : e;
     }
-    return NULL;
+    return 1;
+}
+// The definition of `s` above `at` in the same function: past "  %name = ", or NULL.
+static const char *nvmtl_sg_definition(const nvmtl_sg_table *t, const char *at, nvmtl_sg_span s) {
+    const char *d = t->cap ? nvmtl_sg_slot(t, s)->def : NULL;
+    return d && d < at ? d : NULL;
 }
 // `getelementptr ... T, ptr addrspace(N) %b, i64 %k`, whole line. `head` is everything up to %k.
 static int nvmtl_sg_indexed(const char *d, nvmtl_sg_span *head, nvmtl_sg_span *index) {
@@ -80,16 +104,17 @@ static int nvmtl_sg_indexed(const char *d, nvmtl_sg_span *head, nvmtl_sg_span *i
 static char *nvmtl_select_guard(const char *ll) {
     static const char SEL[] = " = select i1 ";
     if (!ll || strstr(ll, "%nvmtl.idx.")) return NULL;
-    nvmtl_sg_out o = { 0 }; const char *done = ll, *fn = ll; unsigned made = 0;
+    nvmtl_sg_out o = { 0 }; nvmtl_sg_table defs = { 0 }; const char *done = ll, *fn = ll, *look = ll; unsigned made = 0;
     for (const char *s = ll; (s = strstr(s, SEL)); s++) {
         const char *l = s; while (l > ll && l[-1] != '\n') l--;
         const char *p = s + sizeof SEL - 1; nvmtl_sg_span c, arm[2];
         if (strncmp(l, "  %", 3) || !nvmtl_sg_local(&p, &c) || !nvmtl_sg_lit(&p, ", ") || !nvmtl_sg_buffer(&p) ||
             !nvmtl_sg_local(&p, &arm[0]) || !nvmtl_sg_lit(&p, ", ") || !nvmtl_sg_buffer(&p) || !nvmtl_sg_local(&p, &arm[1])) continue;
-        for (const char *n = fn; (n = strstr(n, "\ndefine ")) && n < l; ) fn = ++n;
+        for (; look < l; look = *look ? nvmtl_sg_eol(look) + (*nvmtl_sg_eol(look) != 0) : l) if (!strncmp(look, "define ", 7)) fn = look;
+        if (!nvmtl_sg_fill(&defs, fn)) { free(o.p); return NULL; }
         unsigned id[2]; int have[2] = { 0, 0 };
         for (int k = 0; k < 2; k++) {
-            nvmtl_sg_span head, index; const char *d = nvmtl_sg_definition(fn, l, arm[k]);
+            nvmtl_sg_span head, index; const char *d = nvmtl_sg_definition(&defs, l, arm[k]);
             if (!d || !nvmtl_sg_indexed(d, &head, &index)) continue;
             char t[64];
             nvmtl_sg_put(&o, done, (size_t)(l - done)); done = l;
@@ -108,7 +133,8 @@ static char *nvmtl_select_guard(const char *ll) {
             nvmtl_sg_put(&o, done, (size_t)(arm[k].p - done)); nvmtl_sg_puts(&o, t); done = arm[k].p + arm[k].n;
         }
     }
-    if (!made) return NULL;
+    free(defs.slot);
+    if (!made) { free(o.p); return NULL; }
     nvmtl_sg_puts(&o, done);
     if (o.bad) { free(o.p); return NULL; }
     return o.p;
