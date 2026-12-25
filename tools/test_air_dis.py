@@ -31,7 +31,7 @@ class PluginSource(unittest.TestCase):
         self.assertIn("dladdr((const void *)&nvmtl_air_dis_path", LOAD)
 
     def test_the_decoder_gets_an_empty_environment(self):
-        i = LOAD.index("static BOOL nvmtl_run_air_opt")
+        i = LOAD.index("static BOOL nvmtl_run_air_tool")
         body = LOAD[i:LOAD.index("\n}\n", i)]
         self.assertIn("posix_spawn(&child, tool, &actions, NULL, argv, noenv)", body)
         self.assertNotIn("environ)", body)
@@ -60,7 +60,7 @@ class Tool(unittest.TestCase):
         self.assertIn("x86_64", sh("lipo", "-archs", self.tool).stdout)
 
     def test_any_other_arguments_are_refused(self):
-        for args in ((), ("-S", "a"), ("-o", "a", "-S", "b"), ("-S", "a", "-o", "b", "extra")):
+        for args in ((), ("-S", "a"), ("-o", "a", "-S", "b"), ("-S", "a", "-o", "b", "extra"), ("-G", "a", "b", "c")):
             self.assertEqual(self.run_tool(*args).returncode, 2, args)
 
     @unittest.skipUnless(RUNTIME and os.environ.get("AIR_DIS_BLOB"), "needs air-runtime and AIR_DIS_BLOB")
