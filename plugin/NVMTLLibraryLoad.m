@@ -61,6 +61,7 @@ static nvmtl_lower_ex_fn xlate_lower_ex;
 typedef int (*nvmtl_to_uniform_fn)(const uint8_t *, size_t, uint8_t **, size_t *, char *, size_t);
 static nvmtl_to_uniform_fn xlate_to_uniform;   /* the table of an unlowered module moved to a Uniform block */
 static nvmtl_translate_fn xlate;
+#include "nvmtl_byte_union.h"
 #include "nvmtl_spvcache_name.h"
 #include "nvmtl_pretranslate.h"
 #include "nvmtl_cache_file.h"
@@ -105,6 +106,34 @@ typedef uint32_t (*nvmtl_stagein_fn)(const uint32_t *, uint32_t);
 static nvmtl_stagein_fn xlate_stagein;
 static _Thread_local BOOL g_translate_variant_forced;
 static nvmtl_fc_fn xlate_fc;
+// Every translation goes through these two, so each caller gets the byte-union retry (nvmtl_byte_union.h). Only a module
+// the translator refused for that reason is rewritten; the first answer stands when the retry is refused too.
+static nvmtl_translate_fn xlate_raw;
+static nvmtl_fc_fn xlate_fc_raw;
+static char *nvmtl_byte_union_retry_text(const char *ll, const char *err) {
+    return nvmtl_byte_union_refusal(err) ? nvmtl_guard_selected_index(nvmtl_byte_union_rewrite(ll)) : NULL;
+}
+static int nvmtl_xlate_retrying(const char *ll, const char *stage, uint8_t **out, size_t *out_len, char *err, size_t err_len) {
+    const int r = xlate_raw(ll, stage, out, out_len, err, err_len);
+    char *again = r ? nvmtl_byte_union_retry_text(ll, err) : NULL;
+    if (!again) return r;
+    char e[512] = {0};
+    const int r2 = xlate_raw(again, stage, out, out_len, e, sizeof e);
+    nvlog("translate: byte union rewritten: %s", r2 ? e : "ok");
+    free(again);
+    return r2 ? r : 0;
+}
+static int nvmtl_xlate_fc_retrying(const char *ll, const char *stage, const uint32_t *idx, const uint32_t *sizes,
+                                   const uint8_t *const *payloads, size_t n, uint8_t **out, size_t *out_len, char *err, size_t err_len) {
+    const int r = xlate_fc_raw(ll, stage, idx, sizes, payloads, n, out, out_len, err, err_len);
+    char *again = r ? nvmtl_byte_union_retry_text(ll, err) : NULL;
+    if (!again) return r;
+    char e[512] = {0};
+    const int r2 = xlate_fc_raw(again, stage, idx, sizes, payloads, n, out, out_len, e, sizeof e);
+    nvlog("translate: byte union rewritten: %s", r2 ? e : "ok");
+    free(again);
+    return r2 ? r : 0;
+}
 // One translation per function for every set of function constants (NVMTL_FC_SPEC=1): nvmtl_translate_spec makes a module
 // whose function constants are specialization constants, nvmtl_spec_apply fixes a set of values in it in one pass.
 typedef int (*nvmtl_spec_fn)(const char *, const char *, uint8_t **, size_t *, uint8_t **, size_t *, char *, size_t);
@@ -157,9 +186,10 @@ static int nvmtl_xlate_ready(void) {
         { extern int nvmtl_typed_dummies_wanted(void);
           if (h && strcmp(gXlateTag, "untagged") && nvmtl_typed_dummies_wanted()) strlcat(gXlateTag, "-td1", sizeof gXlateTag); }
         if (!h) { nvlog("translate: dlopen(%s): %s", NVMTL_XLATE_LIB, dlerror()); return; }
-        xlate = (nvmtl_translate_fn)dlsym(h, "nvmtl_translate");
+        xlate_raw = (nvmtl_translate_fn)dlsym(h, "nvmtl_translate");
+        xlate = xlate_raw ? nvmtl_xlate_retrying : NULL;
         { char tid[1200];
-          nvlog("translate: opened %s (cache tag %s)%s", nvmtl_image_ident((const void *)xlate, tid, sizeof tid), gXlateTag,
+          nvlog("translate: opened %s (cache tag %s)%s", nvmtl_image_ident((const void *)xlate_raw, tid, sizeof tid), gXlateTag,
                 xlate ? "" : " - it has NO nvmtl_translate"); }
         xlate_lower = (nvmtl_lower_fn)dlsym(h, "nvmtl_lower_buffer_addresses");
         xlate_lower_ex = (nvmtl_lower_ex_fn)dlsym(h, "nvmtl_lower_buffer_addresses_ex");
@@ -171,7 +201,8 @@ static int nvmtl_xlate_ready(void) {
         xlate_tglen = (nvmtl_tglen_fn)dlsym(h, "nvmtl_translate_set_threadgroup_lengths");
         xlate_stagein = (nvmtl_stagein_fn)dlsym(h, "nvmtl_translate_set_kernel_stage_in");
         if (!xlate_tglen) nvlog("translate: no nvmtl_translate_set_threadgroup_lengths in this translator — dynamic threadgroup memory stays unsized (MPS convolutions read zeros)");
-        xlate_fc = (nvmtl_fc_fn)dlsym(h, "nvmtl_translate_fc");
+        xlate_fc_raw = (nvmtl_fc_fn)dlsym(h, "nvmtl_translate_fc");
+        xlate_fc = xlate_fc_raw ? nvmtl_xlate_fc_retrying : NULL;
         xlate_spec = (nvmtl_spec_fn)dlsym(h, "nvmtl_translate_spec");
         xlate_spec_apply = (nvmtl_spec_apply_fn)dlsym(h, "nvmtl_spec_apply");
         xlate_vrefs = (nvmtl_vrefs_fn)dlsym(h, "nvmtl_visible_refs");
