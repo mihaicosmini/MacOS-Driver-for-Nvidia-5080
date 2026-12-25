@@ -18,6 +18,9 @@
 > - **Float functions with wrong results.** With fast math `tanh` gave NaN for large arguments, `atan2(0, 0)` gave 2.356, `fmod(245, 245)`
 >   gave 245, and `asinh` and `acosh` overflowed. `nextafter`, `sinpi` of a vector and `ldexp` of a half refused the whole shader
 >   (`plugin/nvmtl_air_math.h`). Tests: `tools/test_air_math.c`, and `tools/check_math_functions.py` on the card.
+> - **SIMD-group and quad-group functions, and `atomic_float`.** `simd_product`, the prefix products, rotations up and any atomic load,
+>   store or exchange of a float refused the whole shader. In a kernel, `quad_sum`, `quad_min` and `quad_max` counted threads that
+>   were not active (`plugin/nvmtl_air_groups.h`). Tests: `tools/test_air_groups.c`, and `tools/check_group_functions.m` on the card.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
 > code hash is in the trust list. Use at your own risk and keep a way to boot without it.
