@@ -63,6 +63,7 @@ static nvmtl_to_uniform_fn xlate_to_uniform;   /* the table of an unlowered modu
 static nvmtl_translate_fn xlate;
 #include "nvmtl_byte_union.h"
 #include "nvmtl_air_builtins.h"
+#include "nvmtl_air_math.h"
 #include "nvmtl_spvcache_name.h"
 #include "nvmtl_pretranslate.h"
 #include "nvmtl_cache_file.h"
@@ -605,6 +606,8 @@ static NSString *nvmtl_air_text_made(NSString *s) {
     if (s.length) {
         char *added = nvmtl_air_builtins(s.UTF8String);
         if (added) { NSString *g = @(added); free(added); if (g.length) s = g; }
+        char *math = nvmtl_air_math(s.UTF8String);
+        if (math) { NSString *g = @(math); free(math); if (g.length) s = g; }
     }
     if (s.length >= 4096) objc_setAssociatedObject(s, NVMTL_AIRTEXT_KEY, @YES, OBJC_ASSOCIATION_RETAIN);
     return s;
