@@ -243,6 +243,13 @@ static void nvmtl_conf_settle(void)
     for (unsigned i = 0; p && i < p->nknobs && i < 64; i++) if (getenv(p->knobs[i].key)) ctx.envBits |= 1ull << i;
     nvmtl_conf_read_file(forgot);
     nvmtl_os_version_override(me, bid);
+    // A browser's GPU helper sleeps on the completion event instead of polling (nvmtl_browser_wait.h). Recorded like a
+    // conf value, so a child process forgets it.
+    if (nvmtl_browser_wait_wanted(*_NSGetArgc(), *_NSGetArgv(), getenv("NVRM_EVENT_WAIT"), getenv("NVMTL_APP_PROFILE"))) {
+        char rec[3072]; const char *had = getenv("NVMTL_CONF_SET");
+        const int k = snprintf(rec, sizeof rec, "%s%sNVRM_EVENT_WAIT=1", had ? had : "", had && *had ? ";" : "");
+        if (k > 0 && (size_t)k < sizeof rec && !setenv("NVRM_EVENT_WAIT", "1", 1)) { setenv("NVMTL_CONF_SET", rec, 1); nvlog("profile: browser GPU process: waits sleep on the completion event"); }
+    }
     if (p && !nvmtl_app_profile_for(me, bid, getenv("NVMTL_APP_PROFILE"))) {
         nvlog("profile: %s: off (NVMTL_APP_PROFILE=0)", me);
         p = NULL;
@@ -1044,6 +1051,13 @@ static NVMTLTexture *nvmtl_texbuf_make(NVMTLBuffer *b, MTLTextureDescriptor *d, 
           st ? "read/write" : "read", (unsigned long)offset, (__bridge void *)t);
     return t;
 }
+// Formats a linear blit can filter that nvmtl_mip_autofill, which averages 8-bit channels on the CPU, leaves out.
+static BOOL nvmtl_mips_after_copy(MTLPixelFormat f) {
+    switch (f) {
+        case MTLPixelFormatR16Float: case MTLPixelFormatRG16Float: case MTLPixelFormatRGBA16Float:
+        case MTLPixelFormatRGB10A2Unorm: case MTLPixelFormatBGR10A2Unorm: case MTLPixelFormatRG11B10Float: return YES;
+        default: return NO; }
+}
 @implementation NVMTLBuffer
 @dynamic sparseBufferTier;
 - (IOSurfaceRef)iosurface { return NULL; }
@@ -1058,6 +1072,12 @@ static NVMTLTexture *nvmtl_texbuf_make(NVMTLBuffer *b, MTLTextureDescriptor *d, 
     MTLTextureDescriptor *cd = [d copy]; cd.storageMode = MTLStorageModeShared;
     id<MTLTexture> c = [[self device] newTextureWithDescriptor:cd];
     if (c) [c replaceRegion:MTLRegionMake2D(0, 0, d.width, d.height) mipmapLevel:0 withBytes:(char *)base + offset bytesPerRow:bpr];
+    // The buffer holds level 0 only. replaceRegion fills the smaller levels for 8-bit formats (nvmtl_mip_autofill); the wider
+    // ones are made here, or a minified draw samples empty levels: WindowServer wraps app icons as mipmapped RGBA16Float.
+    if (c && d.mipmapLevelCount > 1 && nvmtl_mips_after_copy(d.pixelFormat)) {
+        NVMTLTexture *t = (NVMTLTexture *)c;
+        if (nvmtl_vk_image_gen_mipmaps(t->_q, [t nvi])) nvlog("newTiledTextureWithDescriptor: mip levels of the %lux%lu copy FAILED", (unsigned long)d.width, (unsigned long)d.height);
+    }
     { static int said; if (!said++) nvlog("newTiledTextureWithDescriptor: linear view refused -> copied texture (%lux%lu bpr %lu; said once)",
                                           (unsigned long)d.width, (unsigned long)d.height, (unsigned long)bpr); }
     return c;
@@ -2650,8 +2670,9 @@ static NVMTLArgument *nvmtl_build_buffer_argument(NVMTLFunction *fn, NSUInteger 
         NVMTLStructMember *m = [NVMTLStructMember new];
         m->_offset = [f0[@"field_offset"] unsignedLongValue]; m->_argIndex = [f0[@"argument_index"] unsignedLongValue];
         NSString *mk = [bufKeyPrefix stringByAppendingFormat:@"%lu", (unsigned long)m->_argIndex];
-        m->_name = memberNames[mk] ?: [NSString stringWithFormat:@"field%lu", (unsigned long)m->_argIndex];
         NSString *tn = types[mk]; NSString *kind = kindAt[f0[@"field_offset"]];
+        if (!memberNames[mk] && [kind isEqualToString:@"texture"]) continue;   // a later element of an array (nvmtl_argument_arrays.h): the application sees one member
+        m->_name = memberNames[mk] ?: [NSString stringWithFormat:@"field%lu", (unsigned long)m->_argIndex];
         if ([kind isEqualToString:@"sampler"]) m->_dataType = MTLDataTypeSampler;
         else if ([kind isEqualToString:@"texture"]) m->_dataType = MTLDataTypeTexture;
         else if ([f0[@"resource_buffer_index"] isKindOfClass:[NSNumber class]]) m->_dataType = MTLDataTypePointer;
@@ -5117,7 +5138,14 @@ static NVMTLBuffer *nvmtl_icb_scratch(uint32_t slots) {
 - (void)useHeap:(id<MTLHeap>)h { nvmtl_use_heap(_cb, h); }
 - (void)useHeap:(id<MTLHeap>)h stages:(MTLRenderStages)st { (void)st; nvmtl_use_heap(_cb, h); }
 - (void)sampleCountersInBuffer:(id)sb atSampleIndex:(NSUInteger)i withBarrier:(BOOL)b { nvmtl_sample_counter(_cb, sb, i, self, b); }
-- (void)textureBarrier { nvmtl_vk_barrier_site(NVMTL_BARS_FENCE_API); nvmtl_vk_cmd_barrier(&_cb->_c); }
+// A barrier on the pass's own render targets: later draws sample what the clear and the earlier draws wrote. Vulkan allows
+// only the barriers a render pass declares for itself, and ours declares none for a sampled read of an attachment: the
+// read could return what the target held before the pass. So the pass ends and resumes with every attachment loaded.
+- (void)nvmtlBarrierOnTargets:(BOOL)targets {
+    if (targets && _begun) { [self nvmtlHzRestart:NO]; return; }
+    nvmtl_vk_barrier_site(NVMTL_BARS_FENCE_API); nvmtl_vk_cmd_barrier(&_cb->_c);
+}
+- (void)textureBarrier { [self nvmtlBarrierOnTargets:YES]; }
 - (void)updateFence:(id<MTLFence>)f afterStages:(MTLRenderStages)st {}
 - (void)waitForFence:(id<MTLFence>)f beforeStages:(MTLRenderStages)st {
     // in a pass begun without a barrier the wait must order what came before the pass: restart it behind one
@@ -5125,8 +5153,19 @@ static NVMTLBuffer *nvmtl_icb_scratch(uint32_t slots) {
     if (nvmtl_hz_mode() == 2) nvmtl_hz_force_full(&_cb->_c, 1);
     nvmtl_vk_barrier_site(NVMTL_BARS_FENCE_API); nvmtl_vk_cmd_barrier(&_cb->_c);
 }
-- (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)a beforeStages:(MTLRenderStages)b { nvmtl_vk_barrier_site(NVMTL_BARS_FENCE_API); nvmtl_vk_cmd_barrier(&_cb->_c); }
-- (void)memoryBarrierWithResources:(const id<MTLResource> __unsafe_unretained [])r count:(NSUInteger)n afterStages:(MTLRenderStages)a beforeStages:(MTLRenderStages)b { nvmtl_vk_barrier_site(NVMTL_BARS_FENCE_API); nvmtl_vk_cmd_barrier(&_cb->_c); }
+- (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)a beforeStages:(MTLRenderStages)b {
+    [self nvmtlBarrierOnTargets:(scope & MTLBarrierScopeRenderTargets) != 0];
+}
+- (void)memoryBarrierWithResources:(const id<MTLResource> __unsafe_unretained [])r count:(NSUInteger)n afterStages:(MTLRenderStages)a beforeStages:(MTLRenderStages)b {
+    BOOL targets = NO;
+    for (NSUInteger i = 0; i < n && !targets; i++) {
+        if (![(id)r[i] isKindOfClass:[NVMTLTexture class]]) continue;
+        nvk_image *img = [(NVMTLTexture *)r[i] nvi];
+        targets = img == _pass.ds;
+        for (uint32_t k = 0; k < NVMTL_NCOL && !targets; k++) targets = img == _pass.col[k];
+    }
+    [self nvmtlBarrierOnTargets:targets];
+}
 - (void)drawPrimitives:(MTLPrimitiveType)type indirectBuffer:(id<MTLBuffer>)buf indirectBufferOffset:(NSUInteger)off {
     NVMTLBuffer *nb = (NVMTLBuffer *)buf;
     if (!nb) { nvlog("drawPrimitives:indirectBuffer: nil"); return; }

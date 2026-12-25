@@ -37,6 +37,14 @@ static const char *nvmtl_air_dis_path(void) {
     });
     return path[0] ? path : NULL;
 }
+// DYLD_LIBRARY_PATH replaces a library by its file name alone, also for an absolute path and for what Apple's libraries link.
+// The Android Emulator brings a libLLVM.dylib of its own that way. YES when `symbol` of `library` comes from the file at `path`.
+static BOOL nvmtl_library_is(void *library, const char *symbol, const char *path) {
+    void *s = dlsym(library, symbol); Dl_info info; char have[PATH_MAX], want[PATH_MAX];
+    if (!s || !dladdr(s, &info) || !info.dli_fname) return NO;
+    // a library in the dyld shared cache has no file to resolve
+    return !strcmp(info.dli_fname, path) || (realpath(info.dli_fname, have) && realpath(path, want) && !strcmp(have, want));
+}
 #include <unistd.h>
 static inline const char *nvmtl_pick_ll(const char *staged, const char *dev) {
     return access(staged, R_OK) == 0 ? staged : dev;
@@ -62,6 +70,16 @@ typedef int (*nvmtl_to_uniform_fn)(const uint8_t *, size_t, uint8_t **, size_t *
 static nvmtl_to_uniform_fn xlate_to_uniform;   /* the table of an unlowered module moved to a Uniform block */
 static nvmtl_translate_fn xlate;
 #include "nvmtl_byte_union.h"
+#include "nvmtl_air_builtins.h"
+#include "nvmtl_air_math.h"
+#include "nvmtl_select_guard.h"
+#include "nvmtl_air_groups.h"
+#include "nvmtl_texture_atomics.h"
+#include "nvmtl_air_queries.h"
+#include "nvmtl_sampler_arrays.h"
+#include "nvmtl_air_addresses.h"
+#include "nvmtl_argument_arrays.h"
+#include "nvmtl_texture_choice.h"
 #include "nvmtl_spvcache_name.h"
 #include "nvmtl_pretranslate.h"
 #include "nvmtl_cache_file.h"
@@ -111,7 +129,7 @@ static nvmtl_fc_fn xlate_fc;
 static nvmtl_translate_fn xlate_raw;
 static nvmtl_fc_fn xlate_fc_raw;
 static char *nvmtl_byte_union_retry_text(const char *ll, const char *err) {
-    return nvmtl_byte_union_refusal(err) ? nvmtl_guard_selected_index(nvmtl_byte_union_rewrite(ll)) : NULL;
+    return nvmtl_byte_union_refusal(err) ? nvmtl_byte_union_rewrite(ll) : NULL;
 }
 static int nvmtl_xlate_retrying(const char *ll, const char *stage, uint8_t **out, size_t *out_len, char *err, size_t err_len) {
     const int r = xlate_raw(ll, stage, out, out_len, err, err_len);
@@ -259,6 +277,9 @@ static NSString *nvmtl_aircache_dir(void) {
             [c addObject:[[@(ucd) stringByAppendingPathComponent:@(getprogname())] stringByAppendingPathComponent:@"nvmtl/aircache"]];
         }
         NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"nvmtl/aircache"];
+        // Chromium's GPU sandbox allows writes to $TMPDIR/TemporaryItems, not to the folders above
+        NSString *tmpitems = [[NSTemporaryDirectory() stringByAppendingPathComponent:@"TemporaryItems"] stringByAppendingPathComponent:@"nvmtl/aircache"];
+        [c addObject:tmpitems];
         [c addObject:tmp];
         for (NSString *d in c) if (nvmtl_dir_writable(d)) { dir = d; return; }
         dir = tmp;   // nothing takes a write: the stores fail and are counted, as before
@@ -282,6 +303,7 @@ static NSString *nvmtl_failed_air_dir(void) {
             [c addObject:[@(ucd) stringByAppendingPathComponent:@"nvmtl/failed-air"]];
             [c addObject:[[@(ucd) stringByAppendingPathComponent:@(getprogname())] stringByAppendingPathComponent:@"nvmtl/failed-air"]];
         }
+        [c addObject:[[NSTemporaryDirectory() stringByAppendingPathComponent:@"TemporaryItems"] stringByAppendingPathComponent:@"nvmtl/failed-air"]];
         for (NSString *d in c) if (nvmtl_dir_writable(d)) { dir = d; return; }
     });
     return dir;
@@ -545,6 +567,7 @@ static NSString *nvmtl_spvcache_dir(void) {
     dispatch_once(&once, ^{
         NSString *beside = [[nvmtl_aircache_dir() stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"spvcache"];
         NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"nvmtl/spvcache"];
+        NSString *tmpitems = [[NSTemporaryDirectory() stringByAppendingPathComponent:@"TemporaryItems"] stringByAppendingPathComponent:@"nvmtl/spvcache"];   // the folder Chromium's GPU sandbox allows
         // WindowServer's sandbox allows writes only inside its own named folders (…/C/WindowServer, …/T/WindowServer):
         // both folders above refused it, so it translated every CoreAnimation shader again on each boot (N-89, Tahoe).
         NSString *own = nil;
@@ -552,6 +575,7 @@ static NSString *nvmtl_spvcache_dir(void) {
           if (n > 0 && n <= sizeof ucd) own = [[@(ucd) stringByAppendingPathComponent:@(getprogname())] stringByAppendingPathComponent:@"nvmtl/spvcache"]; }
         if (nvmtl_dir_writable(beside)) { dir = beside; nvlog("spvcache: caching in %s", beside.UTF8String); }
         else if (nvmtl_dir_writable(own)) { dir = own; nvlog("spvcache: %s is not writable here - caching in %s", beside.UTF8String, own.UTF8String); }
+        else if (nvmtl_dir_writable(tmpitems)) { dir = tmpitems; nvlog("spvcache: %s is not writable here - caching in %s", beside.UTF8String, tmpitems.UTF8String); }
         else if (nvmtl_dir_writable(tmp)) { dir = tmp; nvlog("spvcache: %s is not writable here - caching in %s", beside.UTF8String, tmp.UTF8String); }
         else nvlog("spvcache: no writable folder in this process (%s, %s) - translated shaders are not cached", beside.UTF8String, tmp.UTF8String);
     });
@@ -598,7 +622,35 @@ static const void *NVMTL_AIRDIGEST_KEY = &NVMTL_AIRDIGEST_KEY;
 static const void *NVMTL_AIRTEXT_KEY = &NVMTL_AIRTEXT_KEY;
 // Marks text nvmtl_air_to_text made; it is never edited, so state can be kept on it.
 static const void *NVMTL_AIRTG_KEY = &NVMTL_AIRTG_KEY;
+// Every module passes here once, before its digest is taken: a module that gets functions added has translations of its
+// own in the shader cache, and every other module keeps the ones it has.
 static NSString *nvmtl_air_text_made(NSString *s) {
+    if (s.length) {
+        char *added = nvmtl_air_builtins(s.UTF8String);
+        if (added) { NSString *g = @(added); free(added); if (g.length) s = g; }
+        char *math = nvmtl_air_math(s.UTF8String);
+        if (math) { NSString *g = @(math); free(math); if (g.length) s = g; }
+        char *groups = nvmtl_air_groups(s.UTF8String);
+        if (groups) { NSString *g = @(groups); free(groups); if (g.length) s = g; }
+        char *atomics = nvmtl_texture_atomics(s.UTF8String);
+        if (atomics) { NSString *g = @(atomics); free(atomics); if (g.length) s = g; }
+        char *queries = nvmtl_air_queries(s.UTF8String);
+        if (queries) { NSString *g = @(queries); free(queries); if (g.length) s = g; }
+        char *samplers = nvmtl_sampler_arrays(s.UTF8String);
+        if (samplers) { NSString *g = @(samplers); free(samplers); if (g.length) s = g; }
+        char *choice = nvmtl_texture_choice(s.UTF8String);
+        if (choice) { NSString *g = @(choice); free(choice); if (g.length) s = g; }
+        char *arrays = nvmtl_argument_arrays(s.UTF8String);
+        if (arrays) { NSString *g = @(arrays); free(arrays); if (g.length) s = g; }
+        char *calls = nvmtl_argument_calls(s.UTF8String);
+        if (calls) { NSString *g = @(calls); free(calls); if (g.length) s = g; }
+        char *addresses = nvmtl_air_addresses(s.UTF8String);
+        if (addresses) { NSString *g = @(addresses); free(addresses); if (g.length) s = g; }
+    }
+    if (s.length && [s rangeOfString:@", ptr addrspace("].location != NSNotFound) {
+        char *guarded = nvmtl_select_guard(s.UTF8String);
+        if (guarded) { NSString *g = @(guarded); free(guarded); if (g.length) s = g; }
+    }
     if (s.length >= 4096) objc_setAssociatedObject(s, NVMTL_AIRTEXT_KEY, @YES, OBJC_ASSOCIATION_RETAIN);
     return s;
 }
@@ -676,7 +728,8 @@ static NSString *nvmtl_aircache_path(NSData *air) {
                                                : (nvmtl_air_unroll_wanted(air) ? @"u2.ll" : @"ll")];
 }
 
-static BOOL nvmtl_run_air_opt(const char *input, const char *output) {
+// Runs nvmtl-air-dis with these arguments: argv[0] is filled in here, NULL ends the list. YES when it exits with 0.
+static BOOL nvmtl_run_air_tool(char **argv) {
     posix_spawn_file_actions_t actions;
     int rc = posix_spawn_file_actions_init(&actions);
     if (rc) return NO;
@@ -685,7 +738,7 @@ static BOOL nvmtl_run_air_opt(const char *input, const char *output) {
     pid_t child = -1;
     const char *tool = nvmtl_air_dis_path();
     if (!tool) { posix_spawn_file_actions_destroy(&actions); nvlog("library: nvmtl-air-dis not found beside the plugin"); return NO; }
-    char *argv[] = { (char *)tool, "-S", (char *)input, "-o", (char *)output, NULL };
+    argv[0] = (char *)tool;
     // an empty environment: the tool needs none, and the caller's DYLD_ and other variables are not handed on
     char *noenv[] = { NULL };
     if (!rc) rc = posix_spawn(&child, tool, &actions, NULL, argv, noenv);
@@ -709,6 +762,9 @@ static BOOL nvmtl_run_air_opt(const char *input, const char *output) {
         }
         usleep(10000);
     }
+}
+static BOOL nvmtl_run_air_opt(const char *input, const char *output) {
+    return nvmtl_run_air_tool((char *[]){ NULL, "-S", (char *)input, "-o", (char *)output, NULL });
 }
 
 static void *(*nvLLVMContextCreate)(void);
@@ -844,6 +900,8 @@ static BOOL nvmtl_bitcode_reader_ready(void) {
                          stringByAppendingPathComponent:@"air-runtime/libLLVM.dylib"];
         void *library = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
         if (!library) { nvlog("library: in-memory bitcode reader unavailable: %s", dlerror()); return; }
+        if (!nvmtl_library_is(library, "LLVMContextCreate", path.fileSystemRepresentation)) {
+            nvlog("library: in-memory bitcode reader off - this app's DYLD_LIBRARY_PATH puts another libLLVM in its place"); return; }
 #define NV_LLVM_LOAD(name) do { nv##name = (void *)dlsym(library, #name); if (!nv##name) { nvlog("library: bitcode reader missing " #name); return; } } while (0)
         NV_LLVM_LOAD(LLVMContextCreate);
         NV_LLVM_LOAD(LLVMContextDispose);
@@ -1986,6 +2044,30 @@ static BOOL nvmtl_fcwarm_join(NSString *path) {
     return !timedOut;
 }
 
+// Background jobs are joined above the live miss path. Two application threads can still
+// miss the same variant together, including when there is no cache directory. Only the
+// owner translates while its peers wait. No cache lock is held during either operation.
+static NSMutableDictionary<NSString *, dispatch_group_t> *gFcLive;
+static dispatch_group_t nvmtl_fc_live_begin(NSString *key, dispatch_time_t deadline) {
+    os_unfair_lock_lock(&gFcWarmLock);
+    if (!gFcLive) gFcLive = [NSMutableDictionary dictionary];
+    dispatch_group_t other = gFcLive[key], mine = nil;
+    if (!other) {
+        mine = dispatch_group_create();
+        dispatch_group_enter(mine);
+        gFcLive[key] = mine;
+    }
+    os_unfair_lock_unlock(&gFcWarmLock);
+    if (other) dispatch_group_wait(other, deadline);
+    return mine;
+}
+static void nvmtl_fc_live_end(NSString *key, dispatch_group_t mine) {
+    os_unfair_lock_lock(&gFcWarmLock);
+    [gFcLive removeObjectForKey:key];
+    os_unfair_lock_unlock(&gFcWarmLock);
+    dispatch_group_leave(mine);
+}
+
 NSData *nvmtl_translate_with_fc_cached(NSString *ll, NSString *stage, NSString *name, NSDictionary *constants,
                                        const uint32_t *idx, const uint32_t *sizes,
                                        const uint8_t *const *payloads, size_t n, NSString **err)
@@ -2004,6 +2086,8 @@ NSData *nvmtl_translate_with_fc_cached(NSString *ll, NSString *stage, NSString *
     NSData *hit = fcCacheOn ? [nvmtl_memo() objectForKey:memoKey] : nil;
     if (hit) { gFcHit++; gFcMemoHit++; nvmtl_cache_touch(path); nvmtl_fc_note_lookup(); return hit; }   // keep the trimmer's age order (off the caller)
     if (fcCacheOn && path) hit = nvmtl_cache_read(path);
+    // One wait budget across both background and live translations.
+    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)NVMTL_FCWARM_JOIN_SEC * NSEC_PER_SEC);
     if (fcCacheOn && path && !hit && nvmtl_fcwarm_join(path)) hit = nvmtl_cache_read(path);
     uint32_t magic = 0;
     if (hit.length >= 20 && hit.length % 4 == 0) {
@@ -2018,23 +2102,34 @@ NSData *nvmtl_translate_with_fc_cached(NSString *ll, NSString *stage, NSString *
             return hit;
         }
     }
-    gFcMiss++;
-    NSData *result = nvmtl_translate_with_fc(ll, stage, idx, sizes, payloads, n, err);
-    if (result && fcCacheOn && path && nvmtl_fcwarm_on() &&
-        clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - t0 >= (uint64_t)NVMTL_FCWARM_RECORD_MS * 1000000ull)
-        nvmtl_fcwarm_record(airDigest, json);
-    if (result) {
-        if (path) {
-            NSData *stored = [result copy]; NSString *file = [path copy];
-            nvmtl_cache_io(^{ if (nvmtl_cache_write(file, stored) == 0) gFcStored++; });
+    dispatch_group_t mine = fcCacheOn && memoKey ? nvmtl_fc_live_begin(memoKey, deadline) : nil;
+    @try {
+        // Recheck even as owner: the previous owner may have finished after our first miss.
+        // A timeout, eviction or failed translation leaves each caller its normal retry and error.
+        if (fcCacheOn && memoKey) {
+            hit = [nvmtl_memo() objectForKey:memoKey];
+            if (hit) { gFcHit++; gFcMemoHit++; nvmtl_cache_touch(path); nvmtl_fc_note_lookup(); return hit; }
         }
-        if (fcCacheOn && nvmtl_is_spirv(result)) [nvmtl_memo() setObject:result forKey:memoKey cost:result.length];
-        nvlog("fc cache: miss %s %lu B %.1f ms [%lu hit, %lu miss, %lu stored]", name.UTF8String,
-              (unsigned long)result.length, (clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - t0) / 1e6,
-              gFcHit, gFcMiss, gFcStored);
+        gFcMiss++;
+        NSData *result = nvmtl_translate_with_fc(ll, stage, idx, sizes, payloads, n, err);
+        if (result && fcCacheOn && path && nvmtl_fcwarm_on() &&
+            clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - t0 >= (uint64_t)NVMTL_FCWARM_RECORD_MS * 1000000ull)
+            nvmtl_fcwarm_record(airDigest, json);
+        if (result) {
+            if (path) {
+                NSData *stored = [result copy]; NSString *file = [path copy];
+                nvmtl_cache_io(^{ if (nvmtl_cache_write(file, stored) == 0) gFcStored++; });
+            }
+            if (fcCacheOn && nvmtl_is_spirv(result)) [nvmtl_memo() setObject:result forKey:memoKey cost:result.length];
+            nvlog("fc cache: miss %s %lu B %.1f ms [%lu hit, %lu miss, %lu stored]", name.UTF8String,
+                  (unsigned long)result.length, (clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - t0) / 1e6,
+                  gFcHit, gFcMiss, gFcStored);
+        }
+        nvmtl_fc_note_lookup();
+        return result;
+    } @finally {
+        if (mine) nvmtl_fc_live_end(memoKey, mine);
     }
-    nvmtl_fc_note_lookup();
-    return result;
 }
 
 static int nvmtl_reflect_air(NVMTLFunction *function, NSString *ll, NSString *stage,
@@ -2204,6 +2299,10 @@ static NSString *nvmtl_air_quoted_before(NSString *line, NSUInteger at, NSUInteg
     if (start) *start = q.location;
     return [line substringWithRange:NSMakeRange(q.location + 2, at - 1 - (q.location + 2))];
 }
+// The struct of an argument as the application declared it: nvmtl_argument_arrays.h keeps it beside the translator's.
+static NSString *nvmtl_air_struct_node(NSString *line) {
+    return nvmtl_air_node_after(line, @"nvmtl.struct_type_info", 0, NULL) ?: nvmtl_air_node_after(line, @"air.struct_type_info", 0, NULL);
+}
 static void nvmtl_air_walk_struct(NSDictionary *nodes, NSString *node, NSString *bufKey, NSMutableDictionary *members, NSMutableDictionary *types, NSMutableSet *seen) {
     if (!node || [seen containsObject:node]) return;
     [seen addObject:node];
@@ -2299,7 +2398,7 @@ NSDictionary *nvmtl_air_names(NVMTLFunction *fn)
             args[k] = name;
             NSString *tn = nvmtl_air_quoted_after(line, @"air.arg_type_name", 0); if (tn) types[k] = tn;
             if ([kind isEqualToString:@"buffer"]) {
-                NSString *st = nvmtl_air_node_after(line, @"air.struct_type_info", 0, NULL);
+                NSString *st = nvmtl_air_struct_node(line);
                 if (st) nvmtl_air_walk_struct(nodes, st, [NSString stringWithFormat:@"%ld", (long)loc], members, types, [NSMutableSet new]);
                 if (st) nvmtl_air_plain_struct(nodes, st, loc, plain);
             }
@@ -2514,7 +2613,7 @@ static void nvmtl_air_argbuf_walk(NSDictionary *nodes, NSString *node, NSUIntege
                 // a pointer to another argument buffer (`constant Inner *p [[id(n)]]`): its own struct's members, so that
                 // -newArgumentEncoderForBufferAtIndex: can encode the buffer it points at
                 if (leaf && [leaf rangeOfString:@"!\"air.indirect_buffer\""].location != NSNotFound) {
-                    NSString *inner = nvmtl_air_node_after(leaf, @"air.struct_type_info", 0, NULL);
+                    NSString *inner = nvmtl_air_struct_node(leaf);
                     if (inner) {
                         NSMutableArray *nested = [NSMutableArray array];
                         nvmtl_air_argbuf_walk(nodes, inner, 0, 0, depth + 1, bufferIndex, nested);
@@ -2524,6 +2623,20 @@ static void nvmtl_air_argbuf_walk(NSDictionary *nodes, NSString *node, NSUIntege
                     }
                 }
                 [out addObject:fld];
+                // an array of handles (array<texture2d<float>, N>, or texture2d<float> t[N]): element k has the next [[id]] and the
+                // next eight bytes. The C array's length is the member's own count, the other's is the second number of its location
+                const NSUInteger declared = (NSUInteger)[[tok[j + 2] substringFromIndex:4] integerValue];
+                NSUInteger count = declared;
+                if (!declared) {
+                    const NSRange l = [leaf rangeOfString:@"!\"air.location_index\", i32 "], c = l.location == NSNotFound ? l : [leaf rangeOfString:@", i32 " options:0 range:NSMakeRange(NSMaxRange(l), leaf.length - NSMaxRange(l))];
+                    if (c.location != NSNotFound) count = (NSUInteger)MAX(0, [[leaf substringFromIndex:NSMaxRange(c)] integerValue]);
+                }
+                if (([kind isEqualToString:@"texture"] || [kind isEqualToString:@"sampler"]) && count > 1 && size == (declared ? 8 : 8 * count)) {
+                    fld[@"size"] = @8;
+                    for (NSUInteger k = 1; k < MIN(count, (NSUInteger)65536); k++) {
+                        NSMutableDictionary *one = [fld mutableCopy]; one[@"argument_index"] = @(baseId + (NSUInteger)rel + k); one[@"field_offset"] = @(baseOff + off + 8 * k); [out addObject:one];
+                    }
+                }
             }
         }
         i = j + 7;
@@ -2559,7 +2672,7 @@ NSArray<NSDictionary *> *nvmtl_air_argbuf_layout(NVMTLFunction *fn, NSUInteger b
         if (nvmtl_air_i32_after(line, @"air.location_index") != (NSInteger)bufferIndex) continue;
         if (size) *size = (NSUInteger)MAX(0, nvmtl_air_i32_after(line, @"air.arg_type_size"));
         if (align) *align = (NSUInteger)MAX(0, nvmtl_air_i32_after(line, @"air.arg_type_align_size"));
-        NSString *st = nvmtl_air_node_after(line, @"air.struct_type_info", 0, NULL);
+        NSString *st = nvmtl_air_struct_node(line);
         if (st) nvmtl_air_argbuf_walk(nodes, st, 0, 0, 0, bufferIndex, out);
         break;
     }

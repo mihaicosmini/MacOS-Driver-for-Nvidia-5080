@@ -33,6 +33,7 @@
 #include "nvmtl_env_knobs.h"
 #include "nvmtl_shared_wc.h"
 #include "nvmtl_app_profile.h"
+#include "nvmtl_browser_wait.h"
 #import "nvmtl_osver_install.h"
 #include "nvmtl_os_major.h"
 #include "nvmtl_claims.h"
