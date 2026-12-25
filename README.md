@@ -10,6 +10,9 @@
 >   bytes, and Simulator processes then crashed with `SIGFPE`. The plugin rewrites such a module and tries again
 >   (`plugin/nvmtl_byte_union.h`). On the GPU the output matches ImageIO within 1/255 for 4x4 and 8x8 blocks.
 >   **Not yet tried inside the Simulator itself.** Test: `tools/test_byte_union.c`.
+> - **Integer functions that refused the whole shader.** `clz(uint3)`, `rotate(uint2, ...)`, `mulhi` and `madsat` outside a 32-bit
+>   scalar, `median3` of integers, `reverse_bits(ulong)` and others had no translation. They are now added to the module
+>   (`plugin/nvmtl_air_builtins.h`). Tests: `tools/test_air_builtins.c`, and `tools/check_int_builtins.py` on the card.
 >
 > Only source is published here, no installer. On a system with NMTrust, a plugin you build yourself loads only after its
 > code hash is in the trust list. Use at your own risk and keep a way to boot without it.
