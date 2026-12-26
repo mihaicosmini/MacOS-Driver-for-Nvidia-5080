@@ -14,6 +14,7 @@ All changes are in the Metal plugin (`plugin/`). Kernel extensions, translator a
 |---|---|---|
 | Memory | WindowServer kept growing, to 13 GB after 14 hours | first import |
 | CPU use | GPU helpers of Chromium and Electron apps polled while the card worked | [#11](../../pull/11) |
+| WebGL in browsers and Electron apps | shaders with an array of textures were refused and the page lost its context | [#21](../../pull/21) |
 | iOS Simulator | the ASTC decoder was refused and processes crashed | first import |
 | iOS Simulator | the wallpaper's background shader was refused | [#16](../../pull/16) |
 | Android Emulator | hung at the first draw with Hardware graphics | [#17](../../pull/17) |

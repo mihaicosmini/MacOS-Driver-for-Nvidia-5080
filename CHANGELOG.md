@@ -27,6 +27,7 @@ Changes of this repository come first; the sections from 3.4.1 down are NullMoth
 - **Generated mip levels.** `generateMipmaps` filled the levels of the first slice only: the other slices of an array, five faces of a cube and most of a 3D texture kept what they held. A view now makes the levels and slices it shows. (#19)
 - **Copies into a depth texture with mip levels** lost the GPU: after a copy to level 0 the plugin made the other levels itself, with a colour blit. Test for both: `tools/check_mip_levels.m`, on the card. (#19)
 - **Texels read from a cube.** `read` of a `texturecube` or `depthcube` always gave 0 and left out the level, and one of a cube array refused the shader (`plugin/nvmtl_cube_reads.h`). Cubes of integers still do that. Tests: `tools/test_cube_reads.c`, and `tools/check_cube_reads.m` on the card. (#20)
+- **WebGL pages and Electron apps with an array of textures.** Chromium passes `uniform sampler2D t[N]` as a table of pointers. The shader was refused when the table went to a helper function (as in larger shaders), when the index was known only on the card, and for an array of one; Chromium then dropped the whole WebGL context. The terminal of VS Code and of the Claude app, PixiJS batches and three.js shadow maps draw this way (`plugin/nvmtl_texture_tables.h`). Tests: `tools/test_texture_tables.c`, and `tools/check_texture_tables.m` on the card. (#21)
 
 ## 3.4.1
 
