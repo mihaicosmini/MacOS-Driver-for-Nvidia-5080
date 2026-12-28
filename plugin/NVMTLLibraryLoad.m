@@ -77,6 +77,7 @@ static nvmtl_translate_fn xlate;
 #include "nvmtl_texture_atomics.h"
 #include "nvmtl_air_queries.h"
 #include "nvmtl_opencl_calls.h"
+#include "nvmtl_opencl_body.h"
 #include "nvmtl_sampler_arrays.h"
 #include "nvmtl_air_addresses.h"
 #include "nvmtl_argument_arrays.h"
@@ -642,6 +643,8 @@ static NSString *nvmtl_air_text_made(NSString *s) {
         if (queries) { NSString *g = @(queries); free(queries); if (g.length) s = g; }
         char *opencl = nvmtl_opencl_calls(s.UTF8String);
         if (opencl) { NSString *g = @(opencl); free(opencl); if (g.length) s = g; }
+        char *body = nvmtl_opencl_body(s.UTF8String);
+        if (body) { NSString *g = @(body); free(body); if (g.length) s = g; }
         char *tables = nvmtl_texture_tables(s.UTF8String);   // first: what it leaves are plain textures and samplers
         if (tables) { NSString *g = @(tables); free(tables); if (g.length) s = g; }
         char *samplers = nvmtl_sampler_arrays(s.UTF8String);
