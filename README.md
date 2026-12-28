@@ -16,6 +16,7 @@ All changes are in the Metal plugin (`plugin/`). Kernel extensions, translator a
 | CPU use | GPU helpers of Chromium and Electron apps polled while the card worked | [#11](../../pull/11) |
 | WebGL in browsers and Electron apps | shaders with an array of textures were refused and the page lost its context | [#21](../../pull/21) |
 | Shaders written as C++ classes (Blender) | the shader was refused, or an indexed buffer always gave its first element | [#22](../../pull/22) |
+| OpenCL kernels with asynchronous copies, memory fences or prefetch | the kernel was refused | [#23](../../pull/23) |
 | iOS Simulator | the ASTC decoder was refused and processes crashed | first import |
 | iOS Simulator | the wallpaper's background shader was refused | [#16](../../pull/16) |
 | Android Emulator | hung at the first draw with Hardware graphics | [#17](../../pull/17) |

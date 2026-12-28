@@ -1,0 +1,82 @@
+// OpenCL kernels on the card, against the same work written plainly on the processor's OpenCL device. Needs the driver.
+//   clang -w -framework OpenCL tools/check_opencl.c -o /tmp/ocl && /tmp/ocl
+// A plugin that is not installed is tested by handing its device to the OpenCL framework:
+//   clang -w -DNM_DEVICE -x objective-c -dynamiclib -framework Metal -framework Foundation -framework IOKit tools/check_opencl.c -o /tmp/ocl.dylib
+//   NM_TEST_PLUGIN=<path to a built plugin> NVMTL_PROCESS_ENV=1 NVMTL_SPVCACHE_OFF=1 DYLD_INSERT_LIBRARIES=/tmp/ocl.dylib /tmp/ocl
+#ifdef NM_DEVICE
+#import <Metal/Metal.h>
+#import <IOKit/IOKitLib.h>
+#import <objc/message.h>
+#include <dlfcn.h>
+static id<MTLDevice> under_test(void) {
+    static id d; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *p = getenv("NM_TEST_PLUGIN"); if (!p || !dlopen(p, RTLD_NOW | RTLD_LOCAL)) { fprintf(stderr, "no plugin: %s\n", p ? dlerror() : "NM_TEST_PLUGIN is not set"); exit(3); }
+        io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("NVAccel"));
+        d = ((id (*)(id, SEL, mach_port_t))objc_msgSend)([NSClassFromString(@"NVMTLDevice") alloc], NSSelectorFromString(@"initWithAcceleratorPort:"), s);
+        if (!d) { fprintf(stderr, "no device\n"); exit(3); }
+    });
+    return [d retain];
+}
+static NSArray *all_devices(void) { id d = under_test(); return [[NSArray alloc] initWithObjects:d, nil]; }
+__attribute__((used, section("__DATA,__interpose"))) static struct { const void *now, *was; } replaced[] = { { under_test, MTLCreateSystemDefaultDevice }, { all_devices, MTLCopyAllDevices } };
+#else
+#include <OpenCL/opencl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+// 16 x 4 work-items in groups of 4 x 4. G is the group, L the place in it, i = G * 16 + L. On the processor, where a group
+// is one work-item, they are worked out from the global place.
+#define HEAD "#define T %s\nkernel void k(global const T *a, global T *o) {\n"
+static const char ON_CARD[] = HEAD "  const size_t G = get_group_id(0), L = get_local_id(1) * 4 + get_local_id(0), i = G * 16 + L; local T l[16]; l[L] = (T)(0); barrier(CLK_LOCAL_MEM_FENCE); event_t e;\n  %s\n}\n";
+static const char PLAIN[] = HEAD "  const size_t G = get_global_id(0) / 4, L = get_global_id(1) * 4 + get_global_id(0) %% 4, i = G * 16 + L;\n  %s\n}\n";
+#define WAIT "wait_group_events(1, &e);"
+static const struct { const char *name, *card, *plain; } CASES[] = {
+    { "copy to local", "e = async_work_group_copy(l, a + G * 5 + 1, 11, 0); " WAIT " o[i] = l[L];", "o[i] = L < 11 ? a[G * 5 + 1 + L] : (T)(0);" },
+    { "copy to global", "l[L] = a[i]; barrier(CLK_LOCAL_MEM_FENCE); e = async_work_group_copy(o + G * 16, l, 13, 0); " WAIT, "if (L < 13) o[i] = a[i];" },
+    { "strided copy to local", "e = async_work_group_strided_copy(l, a + G, 9, 3, 0); " WAIT " o[i] = l[L];", "o[i] = L < 9 ? a[G + L * 3] : (T)(0);" },
+    { "strided copy to global", "l[L] = a[i]; barrier(CLK_LOCAL_MEM_FENCE); e = async_work_group_strided_copy(o + G * 16, l, 8, 2, 0); " WAIT, "if (L % 2 == 0) o[i] = a[G * 16 + L / 2];" },
+    { "a count known when it runs", "e = async_work_group_copy(l, a + 2, 3 + G * 4, 0); " WAIT " o[i] = l[L];", "o[i] = L < 3 + G * 4 ? a[2 + L] : (T)(0);" },
+    { "in a loop", "T s = (T)(0); for (int n = 0; n < 3; n++) { e = async_work_group_copy(l, a + n * 7 + G, 16, 0); " WAIT " s ^= l[(L + n) & 15]; barrier(CLK_LOCAL_MEM_FENCE); } o[i] = s;",
+        "T s = (T)(0); for (int n = 0; n < 3; n++) s ^= a[n * 7 + G + ((L + n) & 15)]; o[i] = s;" },
+    { "in branches", "size_t f = 1; if (G & 1) { e = async_work_group_copy(l, a + 3, 16, 0); f = 2; } else if (G) e = async_work_group_copy(l, a + 9, 16, 0); barrier(CLK_LOCAL_MEM_FENCE); o[i] = l[(L * f) & 15];",
+        "o[i] = G & 1 ? a[3 + ((L * 2) & 15)] : G ? a[9 + L] : (T)(0);" },
+    { "two on one event", "e = async_work_group_copy(l, a, 8, 0); e = async_work_group_copy(l + 8, a + 20, 8, e); " WAIT " o[i] = l[L];", "o[i] = L < 8 ? a[L] : a[12 + L];" },
+    { "memory fences", "o[i] = a[i]; mem_fence(CLK_GLOBAL_MEM_FENCE); read_mem_fence(CLK_LOCAL_MEM_FENCE); write_mem_fence(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE); if (L > 2) o[i] ^= a[i + 1];", "o[i] = L > 2 ? a[i] ^ a[i + 1] : a[i];" },
+    { "prefetch", "prefetch(a + i, 1 + G); o[i] = a[i];", "o[i] = a[i];" },
+};
+static const char *const TYPES[] = { "uchar", "short", "int", "ulong", "uchar4", "ushort2", "uint2", "int4" };
+#define COUNT(x) ((int)(sizeof x / sizeof *x))
+typedef struct { cl_device_id device; cl_context context; cl_command_queue queue; } place;
+enum { BYTES = 80 * 128 };
+static int run(place *p, const char *text, int card, const unsigned char *in, unsigned char *out, char *why) {
+    cl_int e; cl_program g = clCreateProgramWithSource(p->context, 1, &text, NULL, &e); why[0] = 0; memset(out, 0, BYTES);
+    if (clBuildProgram(g, 1, &p->device, "", NULL, NULL)) { static char log[65536]; clGetProgramBuildInfo(g, p->device, CL_PROGRAM_BUILD_LOG, sizeof log, log, NULL); snprintf(why, 300, "%s", log); return 0; }
+    cl_kernel k = clCreateKernel(g, "k", &e); if (e) { snprintf(why, 300, "clCreateKernel: %d", e); return 0; }
+    cl_mem a = clCreateBuffer(p->context, CL_MEM_COPY_HOST_PTR, BYTES, (void *)in, &e), o = clCreateBuffer(p->context, CL_MEM_COPY_HOST_PTR, BYTES, out, &e);
+    clSetKernelArg(k, 0, sizeof a, &a); clSetKernelArg(k, 1, sizeof o, &o);
+    const size_t all[2] = { 16, 4 }, group[2] = { 4, 4 };
+    e = clEnqueueNDRangeKernel(p->queue, k, 2, NULL, all, card ? group : NULL, 0, NULL, NULL); if (!e) e = clEnqueueReadBuffer(p->queue, o, CL_TRUE, 0, BYTES, out, 0, NULL, NULL);
+    clReleaseMemObject(a); clReleaseMemObject(o); clReleaseKernel(k); clReleaseProgram(g);
+    if (e) snprintf(why, 300, "run: %d", e);
+    return !e;
+}
+static int open_place(place *p, cl_device_type type) {
+    cl_int e; if (clGetDeviceIDs(NULL, type, 1, &p->device, NULL)) return 0;
+    p->context = clCreateContext(NULL, 1, &p->device, NULL, NULL, &e); p->queue = clCreateCommandQueue(p->context, p->device, 0, &e); return !e;
+}
+int main(void) {
+    place card, processor; int failed = 0, done = 0; static unsigned char in[BYTES], got[BYTES], want[BYTES]; char text[2048], why[301];
+    if (!open_place(&card, CL_DEVICE_TYPE_GPU) || !open_place(&processor, CL_DEVICE_TYPE_CPU)) { puts("no OpenCL device"); return 3; }
+    srand(7); for (int i = 0; i < BYTES; i++) in[i] = (unsigned char)(rand() >> 7);
+    for (int c = 0; c < COUNT(CASES); c++) for (int t = 0; t < COUNT(TYPES); t++) {
+        done++; snprintf(text, sizeof text, PLAIN, TYPES[t], CASES[c].plain);
+        if (!run(&processor, text, 0, in, want, why)) { failed++; printf("FAIL %s, %s: the plain kernel: %s\n", CASES[c].name, TYPES[t], why); continue; }
+        snprintf(text, sizeof text, ON_CARD, TYPES[t], CASES[c].card);
+        if (!run(&card, text, 1, in, got, why)) { failed++; printf("FAIL %s, %s: %s\n", CASES[c].name, TYPES[t], why); continue; }
+        int at = 0; while (at < BYTES && got[at] == want[at]) at++;
+        if (at < BYTES) { failed++; printf("FAIL %s, %s: byte %d is %u, not %u\n", CASES[c].name, TYPES[t], at, got[at], want[at]); }
+    }
+    printf("%d checks, %d failed\n", done, failed); return failed != 0;
+}
+#endif
