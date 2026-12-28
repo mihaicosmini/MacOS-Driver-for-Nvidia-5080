@@ -32,14 +32,14 @@ static const char *nvmtl_oc_define(const char *ll, const char *name, size_t len)
 }
 typedef struct { const char *p; int n; } nvmtl_oc_arg;
 // The values between the parenthesis at `p` and its end, without their types. The count, or 0 when one cannot be read.
-static int nvmtl_oc_args(const char *p, const char *e, nvmtl_oc_arg *a) {
+static int nvmtl_oc_args_max(const char *p, const char *e, nvmtl_oc_arg *a, int max) {
     int depth = 0, n = 0; const char *from = p + 1;
     for (; p < e; p++) {
         if (*p == '(' || *p == '<' || *p == '[' || *p == '{') depth++;
         const int last = *p == ')' && depth == 1;
         if (last || (*p == ',' && depth == 1)) {
             const char *v = nvmtl_oc_find(from, p, " getelementptr "), *t = p;
-            if (n == NVMTL_OC_ARGS) return 0;
+            if (n == max) return 0;
             if (v) v++; else { while (t > from && t[-1] != ' ') t--; v = t; }
             if (v >= p || v == from) return 0;
             a[n++] = (nvmtl_oc_arg){ v, (int)(p - v) }; from = p + 1;
@@ -49,6 +49,7 @@ static int nvmtl_oc_args(const char *p, const char *e, nvmtl_oc_arg *a) {
     }
     return 0;
 }
+static int nvmtl_oc_args(const char *p, const char *e, nvmtl_oc_arg *a) { return nvmtl_oc_args_max(p, e, a, NVMTL_OC_ARGS); }
 // `l`..`e` with every %name of the loop's function replaced: a parameter by what the call passes, the rest by a name of its own.
 static void nvmtl_oc_rename(nvmtl_ab_out *o, const char *l, const char *e, const nvmtl_oc_arg *a, int n, int k) {
     const char *done = l;

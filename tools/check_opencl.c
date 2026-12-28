@@ -46,6 +46,18 @@ static const struct { const char *name, *card, *plain; } CASES[] = {
     { "prefetch", "prefetch(a + i, 1 + G); o[i] = a[i];", "o[i] = a[i];" },
 };
 static const char *const TYPES[] = { "uchar", "short", "int", "ulong", "uchar4", "ushort2", "uint2", "int4" };
+// Buffers of vectors, read and written in different ways. The same text runs on both devices unless there are two.
+static const struct { const char *name, *card, *plain; } VECTORS[] = {
+    { "copied", "o[i] = a[i];", NULL },
+    { "two reads", "o[i] = a[i] ^ a[i + 1];", NULL },
+    { "read back", "o[i] = a[i]; o[i] += a[i + 1];", NULL },
+    { "with a scalar", "o[i] = a[i] * (T)(((global const uchar *)a)[i]) + (T)(3);", NULL },
+    { "in a branch", "if (L > 3) o[i] = a[i] + a[2]; else o[i] = a[3];", NULL },
+    { "in a loop", "T s = a[i]; for (size_t n = 0; n < L; n++) s = (s ^ a[n]) + (T)(1); o[i] = s;", NULL },
+    { "in an array", "T t[4]; for (int n = 0; n < 4; n++) t[n] = a[n + G]; o[i] = t[L & 3];", NULL },
+    { "in local memory", "l[L] = a[i]; barrier(CLK_LOCAL_MEM_FENCE); o[i] = l[(L + 1) & 15];", "o[i] = a[G * 16 + ((L + 1) & 15)];" },
+};
+static const char *const VECTOR_TYPES[] = { "char2", "uchar3", "uchar4", "short2", "ushort3", "short4", "uint2", "int3", "uint4", "long2", "ulong3", "long4" };
 #define COUNT(x) ((int)(sizeof x / sizeof *x))
 typedef struct { cl_device_id device; cl_context context; cl_command_queue queue; } place;
 enum { BYTES = 80 * 128 };
@@ -69,13 +81,20 @@ int main(void) {
     place card, processor; int failed = 0, done = 0; static unsigned char in[BYTES], got[BYTES], want[BYTES]; char text[2048], why[301];
     if (!open_place(&card, CL_DEVICE_TYPE_GPU) || !open_place(&processor, CL_DEVICE_TYPE_CPU)) { puts("no OpenCL device"); return 3; }
     srand(7); for (int i = 0; i < BYTES; i++) in[i] = (unsigned char)(rand() >> 7);
-    for (int c = 0; c < COUNT(CASES); c++) for (int t = 0; t < COUNT(TYPES); t++) {
-        done++; snprintf(text, sizeof text, PLAIN, TYPES[t], CASES[c].plain);
-        if (!run(&processor, text, 0, in, want, why)) { failed++; printf("FAIL %s, %s: the plain kernel: %s\n", CASES[c].name, TYPES[t], why); continue; }
-        snprintf(text, sizeof text, ON_CARD, TYPES[t], CASES[c].card);
-        if (!run(&card, text, 1, in, got, why)) { failed++; printf("FAIL %s, %s: %s\n", CASES[c].name, TYPES[t], why); continue; }
-        int at = 0; while (at < BYTES && got[at] == want[at]) at++;
-        if (at < BYTES) { failed++; printf("FAIL %s, %s: byte %d is %u, not %u\n", CASES[c].name, TYPES[t], at, got[at], want[at]); }
+    for (int c = 0; c < COUNT(CASES) + COUNT(VECTORS); c++) {
+        const int v = c - COUNT(CASES), types = v < 0 ? COUNT(TYPES) : COUNT(VECTOR_TYPES);
+        const char *name = v < 0 ? CASES[c].name : VECTORS[v].name, *on_card = v < 0 ? CASES[c].card : VECTORS[v].card, *plain = v < 0 ? CASES[c].plain : VECTORS[v].plain ? VECTORS[v].plain : on_card;
+        for (int t = 0; t < types; t++) {
+            const char *type = v < 0 ? TYPES[t] : VECTOR_TYPES[t];
+            done++; snprintf(text, sizeof text, PLAIN, type, plain);
+            if (!run(&processor, text, 0, in, want, why)) { failed++; printf("FAIL %s, %s: the plain kernel: %s\n", name, type, why); continue; }
+            snprintf(text, sizeof text, ON_CARD, type, on_card);
+            if (!run(&card, text, 1, in, got, why)) { failed++; printf("FAIL %s, %s: %s\n", name, type, why); continue; }
+            // A vector of three takes the room of four, and what the fourth place holds is not defined.
+            const int three = type[strlen(type) - 1] == '3', lane = strstr(type, "char") ? 1 : strstr(type, "short") ? 2 : strstr(type, "int") ? 4 : 8;
+            int at = 0; while (at < BYTES && (got[at] == want[at] || (three && at / lane % 4 == 3))) at++;
+            if (at < BYTES) { failed++; printf("FAIL %s, %s: byte %d is %u, not %u\n", name, type, at, got[at], want[at]); }
+        }
     }
     printf("%d checks, %d failed\n", done, failed); return failed != 0;
 }
