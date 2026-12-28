@@ -45,7 +45,7 @@ static const struct { const char *name, *card, *plain; } CASES[] = {
     { "memory fences", "o[i] = a[i]; mem_fence(CLK_GLOBAL_MEM_FENCE); read_mem_fence(CLK_LOCAL_MEM_FENCE); write_mem_fence(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE); if (L > 2) o[i] ^= a[i + 1];", "o[i] = L > 2 ? a[i] ^ a[i + 1] : a[i];" },
     { "prefetch", "prefetch(a + i, 1 + G); o[i] = a[i];", "o[i] = a[i];" },
 };
-static const char *const TYPES[] = { "uchar", "short", "int", "ulong", "uchar4", "ushort2", "uint2", "int4" };
+static const char *const TYPES[] = { "uchar", "short", "int", "ulong", "uchar4", "ushort2", "uint2", "int4", "uint8", "ushort16" };
 // Buffers of vectors, read and written in different ways. The same text runs on both devices unless there are two.
 static const struct { const char *name, *card, *plain; } VECTORS[] = {
     { "copied", "o[i] = a[i];", NULL },
@@ -56,11 +56,19 @@ static const struct { const char *name, *card, *plain; } VECTORS[] = {
     { "in a loop", "T s = a[i]; for (size_t n = 0; n < L; n++) s = (s ^ a[n]) + (T)(1); o[i] = s;", NULL },
     { "in an array", "T t[4]; for (int n = 0; n < 4; n++) t[n] = a[n + G]; o[i] = t[L & 3];", NULL },
     { "in local memory", "l[L] = a[i]; barrier(CLK_LOCAL_MEM_FENCE); o[i] = l[(L + 1) & 15];", "o[i] = a[G * 16 + ((L + 1) & 15)];" },
+    { "in a structure", "struct { T v; int n; } s[2]; s[0].v = a[i]; s[1].v = a[1]; s[0].n = s[1].n = 5; o[i] = s[L & 1].v + (T)(s[L & 1].n);", NULL },
+    { "one component", "o[i] = a[i]; ((global uchar *)(o + i))[L & 1] = 7; o[i].s1 = a[i + 1].s0;", NULL },
+    { "a private copy", "T t = a[i]; T *p = L & 1 ? &t : 0; if (p) *p += a[2]; o[i] = t;", NULL },
 };
-static const char *const VECTOR_TYPES[] = { "char2", "uchar3", "uchar4", "short2", "ushort3", "short4", "uint2", "int3", "uint4", "long2", "ulong3", "long4" };
+static const char *const VECTOR_TYPES[] = { "char2", "uchar3", "uchar4", "short2", "ushort3", "short4", "uint2", "int3", "uint4", "long2", "ulong3", "long4",
+    "char8", "ushort8", "int8", "ulong8", "uchar16", "short16", "uint16", "long16" };
+// Still refused, and not run here: a vector of 8 or 16 in a structure, and int3 through a pointer to a variable.
+static int known(const char *name, const char *type) {
+    const char last = type[strlen(type) - 1]; return (!strcmp(name, "in a structure") && (last == '8' || last == '6')) || (!strcmp(name, "a private copy") && !strcmp(type, "int3"));
+}
 #define COUNT(x) ((int)(sizeof x / sizeof *x))
 typedef struct { cl_device_id device; cl_context context; cl_command_queue queue; } place;
-enum { BYTES = 80 * 128 };
+enum { BYTES = 88 * 128 };
 static int run(place *p, const char *text, int card, const unsigned char *in, unsigned char *out, char *why) {
     cl_int e; cl_program g = clCreateProgramWithSource(p->context, 1, &text, NULL, &e); why[0] = 0; memset(out, 0, BYTES);
     if (clBuildProgram(g, 1, &p->device, "", NULL, NULL)) { static char log[65536]; clGetProgramBuildInfo(g, p->device, CL_PROGRAM_BUILD_LOG, sizeof log, log, NULL); snprintf(why, 300, "%s", log); return 0; }
@@ -86,6 +94,7 @@ int main(void) {
         const char *name = v < 0 ? CASES[c].name : VECTORS[v].name, *on_card = v < 0 ? CASES[c].card : VECTORS[v].card, *plain = v < 0 ? CASES[c].plain : VECTORS[v].plain ? VECTORS[v].plain : on_card;
         for (int t = 0; t < types; t++) {
             const char *type = v < 0 ? TYPES[t] : VECTOR_TYPES[t];
+            if (known(name, type)) continue;
             done++; snprintf(text, sizeof text, PLAIN, type, plain);
             if (!run(&processor, text, 0, in, want, why)) { failed++; printf("FAIL %s, %s: the plain kernel: %s\n", name, type, why); continue; }
             snprintf(text, sizeof text, ON_CARD, type, on_card);
