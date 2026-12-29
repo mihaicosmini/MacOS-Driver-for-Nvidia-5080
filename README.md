@@ -19,6 +19,7 @@ All changes are in the Metal plugin (`plugin/`). Kernel extensions, translator a
 | OpenCL kernels with asynchronous copies, memory fences or prefetch | the kernel was refused | [#23](../../pull/23) |
 | OpenCL kernels with buffers of `uchar4`, `short2`, `long2` and other small vectors | the kernel was refused, or `int3` gave wrong values | [#24](../../pull/24) |
 | OpenCL kernels with buffers of `float8`, `int16` and other vectors of 8 and 16 | the kernel was refused | [#25](../../pull/25) |
+| Alpha Glow in Premiere Pro, kernels with several loops that `break` | the shader compiler stopped and the pipeline was refused | [#26](../../pull/26) |
 | iOS Simulator | the ASTC decoder was refused and processes crashed | first import |
 | iOS Simulator | the wallpaper's background shader was refused | [#16](../../pull/16) |
 | Android Emulator | hung at the first draw with Hardware graphics | [#17](../../pull/17) |
