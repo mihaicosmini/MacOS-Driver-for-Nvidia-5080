@@ -70,6 +70,7 @@ typedef int (*nvmtl_to_uniform_fn)(const uint8_t *, size_t, uint8_t **, size_t *
 static nvmtl_to_uniform_fn xlate_to_uniform;   /* the table of an unlowered module moved to a Uniform block */
 static nvmtl_translate_fn xlate;
 #include "nvmtl_byte_union.h"
+#include "nvmtl_sink_addresses.h"
 #include "nvmtl_air_builtins.h"
 #include "nvmtl_air_math.h"
 #include "nvmtl_select_guard.h"
@@ -130,14 +131,14 @@ typedef uint32_t (*nvmtl_stagein_fn)(const uint32_t *, uint32_t);
 static nvmtl_stagein_fn xlate_stagein;
 static _Thread_local BOOL g_translate_variant_forced;
 static nvmtl_fc_fn xlate_fc;
-// Every translation goes through these two, so each caller gets the byte-union retry (nvmtl_byte_union.h). Only a module
+// Every translation goes through these, so each caller gets the byte-union retry (nvmtl_byte_union.h). Only a module
 // the translator refused for that reason is rewritten; the first answer stands when the retry is refused too.
 static nvmtl_translate_fn xlate_raw;
 static nvmtl_fc_fn xlate_fc_raw;
 static char *nvmtl_byte_union_retry_text(const char *ll, const char *err) {
     return nvmtl_byte_union_refusal(err) ? nvmtl_byte_union_rewrite(ll) : NULL;
 }
-static int nvmtl_xlate_retrying(const char *ll, const char *stage, uint8_t **out, size_t *out_len, char *err, size_t err_len) {
+static int nvmtl_xlate_union(const char *ll, const char *stage, uint8_t **out, size_t *out_len, char *err, size_t err_len) {
     const int r = xlate_raw(ll, stage, out, out_len, err, err_len);
     char *again = r ? nvmtl_byte_union_retry_text(ll, err) : NULL;
     if (!again) return r;
@@ -147,7 +148,7 @@ static int nvmtl_xlate_retrying(const char *ll, const char *stage, uint8_t **out
     free(again);
     return r2 ? r : 0;
 }
-static int nvmtl_xlate_fc_retrying(const char *ll, const char *stage, const uint32_t *idx, const uint32_t *sizes,
+static int nvmtl_xlate_fc_union(const char *ll, const char *stage, const uint32_t *idx, const uint32_t *sizes,
                                    const uint8_t *const *payloads, size_t n, uint8_t **out, size_t *out_len, char *err, size_t err_len) {
     const int r = xlate_fc_raw(ll, stage, idx, sizes, payloads, n, out, out_len, err, err_len);
     char *again = r ? nvmtl_byte_union_retry_text(ll, err) : NULL;
@@ -157,6 +158,48 @@ static int nvmtl_xlate_fc_retrying(const char *ll, const char *stage, const uint
     nvlog("translate: byte union rewritten: %s", r2 ? e : "ok");
     free(again);
     return r2 ? r : 0;
+}
+// The same for a translation NVK would stop on (nvmtl_sink_addresses.h): it is made again with its addresses computed
+// where they are used, and the first one stands unless the second is free of the phi.
+static nvmtl_sampler_fn xlate_sampler_raw;
+static nvmtl_free_fn xlate_free;
+static char *nvmtl_sink_retry_text(const char *ll, const uint8_t *spv, size_t len) {
+    return spv && nvmtl_spirv_undef_pointer_phi((const uint32_t *)spv, len / 4) ? nvmtl_sink_addresses(ll) : NULL;
+}
+static void nvmtl_sink_retry_take(int r, uint8_t *spv, size_t len, uint8_t **out, size_t *out_len, const char *e) {
+    const int good = !r && spv && !nvmtl_spirv_undef_pointer_phi((const uint32_t *)spv, len / 4);
+    nvlog("translate: addresses computed where they are used: %s", good ? "ok" : r ? e : "still an undefined pointer");
+    uint8_t *drop = good ? *out : spv; const size_t dropLen = good ? *out_len : len;
+    if (good) { *out = spv; *out_len = len; }
+    if (drop && xlate_free) xlate_free(drop, dropLen);
+}
+static int nvmtl_xlate_retrying(const char *ll, const char *stage, uint8_t **out, size_t *out_len, char *err, size_t err_len) {
+    const int r = nvmtl_xlate_union(ll, stage, out, out_len, err, err_len);
+    char *again = r ? NULL : nvmtl_sink_retry_text(ll, *out, *out_len);
+    if (!again) return r;
+    char e[512] = {0}; uint8_t *spv = NULL; size_t len = 0;
+    const int r2 = nvmtl_xlate_union(again, stage, &spv, &len, e, sizeof e);
+    free(again); nvmtl_sink_retry_take(r2, spv, len, out, out_len, e);
+    return 0;
+}
+static int nvmtl_xlate_fc_retrying(const char *ll, const char *stage, const uint32_t *idx, const uint32_t *sizes,
+                                   const uint8_t *const *payloads, size_t n, uint8_t **out, size_t *out_len, char *err, size_t err_len) {
+    const int r = nvmtl_xlate_fc_union(ll, stage, idx, sizes, payloads, n, out, out_len, err, err_len);
+    char *again = r ? NULL : nvmtl_sink_retry_text(ll, *out, *out_len);
+    if (!again) return r;
+    char e[512] = {0}; uint8_t *spv = NULL; size_t len = 0;
+    const int r2 = nvmtl_xlate_fc_union(again, stage, idx, sizes, payloads, n, &spv, &len, e, sizeof e);
+    free(again); nvmtl_sink_retry_take(r2, spv, len, out, out_len, e);
+    return 0;
+}
+static int nvmtl_xlate_sampler_retrying(const char *ll, const char *stage, const char *states, uint8_t **out, size_t *out_len, char *err, size_t err_len) {
+    const int r = xlate_sampler_raw(ll, stage, states, out, out_len, err, err_len);
+    char *again = r ? NULL : nvmtl_sink_retry_text(ll, *out, *out_len);
+    if (!again) return r;
+    char e[512] = {0}; uint8_t *spv = NULL; size_t len = 0;
+    const int r2 = xlate_sampler_raw(again, stage, states, &spv, &len, e, sizeof e);
+    free(again); nvmtl_sink_retry_take(r2, spv, len, out, out_len, e);
+    return 0;
 }
 // One translation per function for every set of function constants (NVMTL_FC_SPEC=1): nvmtl_translate_spec makes a module
 // whose function constants are specialization constants, nvmtl_spec_apply fixes a set of values in it in one pass.
@@ -221,7 +264,8 @@ static int nvmtl_xlate_ready(void) {
         if (!xlate_to_uniform) nvlog("translate: no nvmtl_table_to_uniform in this translator - a module that address lowering refuses is refused outright while the table is Uniform");
         xlate_promote_uniform = (nvmtl_promote_uniform_fn)dlsym(h, "nvmtl_promote_gl_uniform");
         xlate_free = (nvmtl_free_fn)dlsym(h, "nvmtl_translate_free");
-        xlate_sampler = (nvmtl_sampler_fn)dlsym(h, "nvmtl_translate_samplers");
+        xlate_sampler_raw = (nvmtl_sampler_fn)dlsym(h, "nvmtl_translate_samplers");
+        xlate_sampler = xlate_sampler_raw ? nvmtl_xlate_sampler_retrying : NULL;
         xlate_tglen = (nvmtl_tglen_fn)dlsym(h, "nvmtl_translate_set_threadgroup_lengths");
         xlate_stagein = (nvmtl_stagein_fn)dlsym(h, "nvmtl_translate_set_kernel_stage_in");
         if (!xlate_tglen) nvlog("translate: no nvmtl_translate_set_threadgroup_lengths in this translator — dynamic threadgroup memory stays unsized (MPS convolutions read zeros)");
@@ -1276,6 +1320,8 @@ static NSData *nvmtl_cache_read(NSString *path) {
         }
         return nil;
     }
+    // Stored by a plugin without nvmtl_sink_addresses.h: translate it again, a pipeline may be refused with it.
+    if (nvmtl_spirv_undef_pointer_phi((const uint32_t *)(const void *)b, n / 4)) { free(b); return nil; }
     return [NSData dataWithBytesNoCopy:b length:n freeWhenDone:YES];
 }
 // 0 on success, else the errno (or -1 when the device was lost and nothing was written)
@@ -1812,7 +1858,18 @@ static BOOL nvmtl_fc_spec_module(NSString *ll, NSString *stage, NSData **module,
             if (!(entry.length >= 8 && magic == 0x31435053u)) {
                 uint8_t *o = NULL, *t = NULL; size_t on = 0, tn = 0; char e[512] = {0};
                 const uint64_t t0 = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
-                if (xlate_spec(ll.UTF8String, stage.UTF8String, &o, &on, &t, &tn, e, sizeof e) != 0) {
+                int r = xlate_spec(ll.UTF8String, stage.UTF8String, &o, &on, &t, &tn, e, sizeof e);
+                char *again = r ? NULL : nvmtl_sink_retry_text(ll.UTF8String, o, on);
+                if (again) {   // the constants keep their table only with their own module
+                    uint8_t *o2 = NULL, *t2 = NULL; size_t on2 = 0, tn2 = 0; char e2[512] = {0};
+                    const int r2 = xlate_spec(again, stage.UTF8String, &o2, &on2, &t2, &tn2, e2, sizeof e2);
+                    const uint8_t *was = o;
+                    free(again); nvmtl_sink_retry_take(r2, o2, on2, &o, &on, e2);
+                    uint8_t *drop = o != was ? t : t2; const size_t dropLen = o != was ? tn : tn2;
+                    if (o != was) { t = t2; tn = tn2; }
+                    if (drop && xlate_free) xlate_free(drop, dropLen);
+                }
+                if (r != 0) {
                     if (why) *why = [NSString stringWithUTF8String:e[0] ? e : "no specialization-constant module"];
                     return NO;
                 }
