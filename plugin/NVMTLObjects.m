@@ -117,6 +117,7 @@ extern uint64_t (*nvmtl_res2_evict_hook)(uint64_t want);
 #include <IOKit/IOKitLib.h>
 #include "nvmtl_fps_limit.h"
 #include "nvmtl_shared_wc.h"
+#include "nvmtl_constant_arrays.h"
 // The keys the user's own block of nvrm610.conf set ("my settings, kept on update"): an application profile never
 // replaces them. The shipped lines above that block are defaults, which a profile does replace.
 static char g_conf_mine[64][48];
@@ -3068,11 +3069,9 @@ static size_t nvmtl_fc_width(NSUInteger dataType)
                       (unsigned long)(_fns.count + _airs.count), (unsigned long)_externs.count);
         if (error) *error = [NSError errorWithDomain:@"NVMTL" code:1 userInfo:@{NSLocalizedDescriptionKey: @"no such function"}];
         return nil; }
-    NSArray *vals = nil;
-    SEL sel = NSSelectorFromString(@"newIndexedConstantArray");
-    if (cv && [cv respondsToSelector:sel]) vals = ((id (*)(id, SEL))objc_msgSend)(cv, sel);
-    SEL namedSel=NSSelectorFromString(@"newNamedConstantArray");
-    NSArray *named=(cv && [cv respondsToSelector:namedSel]) ? ((id(*)(id,SEL))objc_msgSend)(cv,namedSel) : nil;
+    // pay[] below points into the values of this list, so it has to outlive the translation, not only its last use here.
+    __attribute__((objc_precise_lifetime)) NSArray *vals = nvmtl_constant_array(cv, @"newIndexedConstantArray");
+    NSArray *named = nvmtl_constant_array(cv, @"newNamedConstantArray");
     if(named.count) {
         NSString *air=_airs[name];
         if(!air){if(error)*error=[NSError errorWithDomain:@"NVMTL" code:4 userInfo:@{NSLocalizedDescriptionKey:@"named constants require retained AIR"}];return nil;}
@@ -3099,7 +3098,7 @@ static size_t nvmtl_fc_width(NSUInteger dataType)
             const uint8_t *base=(const uint8_t *)(__bridge void *)v;
             [merged setConstantValue:*(const void *const *)(base+ivar_getOffset(di)) type:*(const NSUInteger *)(base+ivar_getOffset(ti)) atIndex:*(const NSUInteger *)(base+ivar_getOffset(ii))];
         }
-        vals=((id(*)(id,SEL))objc_msgSend)(merged,sel);
+        vals=nvmtl_constant_array(merged,@"newIndexedConstantArray");
         nvlog("named constants: %s applied %lu of %lu, merged %lu",name.UTF8String,(unsigned long)applied,(unsigned long)named.count,(unsigned long)vals.count);
     }
     if (vals.count == 0 && ([_stages[name] isEqualToString:@"mesh"] || [_stages[name] isEqualToString:@"object"]) && _airs[name]) {
@@ -3127,7 +3126,7 @@ static size_t nvmtl_fc_width(NSUInteger dataType)
         Ivar ii = class_getInstanceVariable([v class], "_index");
         Ivar it = class_getInstanceVariable([v class], "_dataType");
         Ivar id_ = class_getInstanceVariable([v class], "_data");
-        if (!ii || !it || !id_) { nvlog("function constants: MTLIndexedConstantValue has no _index/_dataType/_data"); vals = nil; break; }
+        if (!ii || !it || !id_) { nvlog("function constants: MTLIndexedConstantValue has no _index/_dataType/_data"); break; }
         const uint8_t *base = (const uint8_t *)(__bridge void *)v;
         NSUInteger index = *(const NSUInteger *)(base + ivar_getOffset(ii));
         NSUInteger dtype = *(const NSUInteger *)(base + ivar_getOffset(it));
