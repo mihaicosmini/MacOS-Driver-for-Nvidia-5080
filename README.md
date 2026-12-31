@@ -21,6 +21,7 @@ All changes are in the Metal plugin (`plugin/`). Kernel extensions, translator a
 | OpenCL kernels with buffers of `float8`, `int16` and other vectors of 8 and 16 | the kernel was refused | [#25](../../pull/25) |
 | Alpha Glow in Premiere Pro, kernels with several loops that `break` | the shader compiler stopped and the pipeline was refused | [#26](../../pull/26) |
 | Functions with constants, as in photo analysis (`mediaanalysisd`) | every one left its list of values in memory: 2.9 GB after ten hours | [#27](../../pull/27) |
+| HDR photos (gain map) in Preview | the decoded photo was lost: solid green in Preview | [#28](../../pull/28) |
 | iOS Simulator | the ASTC decoder was refused and processes crashed | first import |
 | iOS Simulator | the wallpaper's background shader was refused | [#16](../../pull/16) |
 | Android Emulator | hung at the first draw with Hardware graphics | [#17](../../pull/17) |
