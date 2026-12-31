@@ -1262,9 +1262,12 @@ static void *nvmtl_storage_view_for(NVMTLCommandBuffer *cb, NVMTLTexture *t, BOO
             // An sRGB format cannot be a storage image in Vulkan at all. Its twin is half float, filled and written back by
             // blits that decode and encode sRGB, so a kernel writes linear values and the texture ends up sRGB-encoded,
             // as a write to an sRGB texture does on Apple GPUs (Blender's edit-mode overlay wrote RGBA8Unorm_sRGB).
+            // BGR10A2 (VkFormat 58) cannot be one on NVIDIA either: its twin is R10G10B10A2 (64), and the same blits exchange red
+            // and blue without loss. Preview decodes an HDR photo into such a texture and showed it solid green.
             const int srgb = nvmtl_vk_srgb_format(im->fmt);
+            const uint32_t twinFmt = srgb ? 97u : im->fmt == 58u ? 64u : im->fmt;
             int made = ms ? (srgb ? -1 : nvmtl_vk_image_create_ms_storage(im->w, im->h, im->fmt, im->bpp, im->samples, &t->_stTwin))
-                          : nvmtl_vk_image_create_typed(im->w, im->h, srgb ? 97u : im->fmt, srgb ? 8u : im->bpp, 0, 1, 1, 2, 1, &t->_stTwin);
+                          : nvmtl_vk_image_create_typed(im->w, im->h, twinFmt, srgb ? 8u : im->bpp, 0, 1, 1, 2, 1, &t->_stTwin);
             if (ms && !made) t->_stTwin.storage = 1;
             if (made || !t->_stTwin.storage) {
                 if (t->_stTwin.img) nvmtl_vk_image_destroy(&t->_stTwin);
