@@ -22,6 +22,7 @@ All changes are in the Metal plugin (`plugin/`). Kernel extensions, translator a
 | Alpha Glow in Premiere Pro, kernels with several loops that `break` | the shader compiler stopped and the pipeline was refused | [#26](../../pull/26) |
 | Functions with constants, as in photo analysis (`mediaanalysisd`) | every one left its list of values in memory: 2.9 GB after ten hours | [#27](../../pull/27) |
 | HDR photos (gain map) in Preview | the decoded photo was lost: solid green in Preview | [#28](../../pull/28) |
+| Vectors loaded and stored at an offset, also as half (`vload_half`, `vstore_half`) | the shader was refused, as in Boris FX Continuum for After Effects | [#29](../../pull/29) |
 | iOS Simulator | the ASTC decoder was refused and processes crashed | first import |
 | iOS Simulator | the wallpaper's background shader was refused | [#16](../../pull/16) |
 | Android Emulator | hung at the first draw with Hardware graphics | [#17](../../pull/17) |
@@ -36,7 +37,7 @@ Details, tests and limits of each one are in the [changelog](CHANGELOG.md).
 ### Known limits
 
 - Commands a kernel encodes on the GPU (indirect command buffers) do not run.
-- Not translated yet: `read` of a cube of integers (gives 0) or an array of them, 64-bit `atomic_max` through a cast pointer, an opaque white border with pixel
+- Not translated yet: `get_channel_order` and `get_channel_data_type` of a texture, `read` of a cube of integers (gives 0) or an array of them, 64-bit `atomic_max` through a cast pointer, an opaque white border with pixel
   coordinates, MetalFX `warpImage`, some RealityKit and Object Capture kernels.
 - The Android Emulator fix is tested with a program that reproduces the hang, not with the emulator.
 - Tested on one card only.
